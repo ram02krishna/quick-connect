@@ -190,11 +190,24 @@ export async function register(input: RegisterInput) {
     throw error;
   }
 
-  // The account exists either way; if mail fails the user can use "Resend code".
+  // The account exists in the DB; now try to send the verification OTP.
+  // If Redis or mail is misconfigured, surface the error immediately so it's
+  // obvious in logs/response rather than silently losing the email.
   try {
     await issueOtp("verify", email);
   } catch (error) {
-    console.warn("Registration succeeded but the verification email was not sent:", (error as Error).message);
+    // Re-throw infrastructure errors (Redis down, bad credentials, mail failure)
+    // so the developer/ops team sees them clearly.  A 429 cooldown is benign
+    // (another tab raced the request) and is not re-thrown.
+    if (error instanceof ApiError && error.statusCode === 429) {
+      // Cooldown: a code was already issued moments ago — that's fine.
+    } else {
+      console.error("Registration OTP failed — check Redis/Resend credentials:", (error as Error).message, error);
+      throw new ApiError(
+        502,
+        "Account created but we couldn't send the verification email. Please use 'Resend code' once the service is back."
+      );
+    }
   }
 
   return { ...user, email: decryptDeterministic(user.email) };
