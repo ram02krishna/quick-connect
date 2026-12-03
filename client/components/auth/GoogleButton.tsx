@@ -245,9 +245,12 @@ export function GoogleButton({ text, redirectTo = "/chats", onError, onBusyChang
         {status === "loading" && (
           <div className="h-11 w-full animate-pulse rounded-md border border-line bg-sunken" aria-hidden />
         )}
-        {/* Google draws its (iframe) button in here. */}
+        {/* Google draws its (iframe) button in here.
+            Match the iframe's light color-scheme so browsers in dark mode keep it transparent
+            instead of painting an opaque white backdrop behind the rounded button. */}
         <div
           ref={containerRef}
+          style={{ colorScheme: "light" }}
           className={
             (busy || disabled ? "pointer-events-none opacity-60 " : "") +
             "flex min-h-11 w-full justify-center " +
