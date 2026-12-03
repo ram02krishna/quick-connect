@@ -55,7 +55,7 @@ export function Avatar({ src, name, size = "md", className, showStatus, isOnline
       >
         {showImage ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={src!} alt={name ?? ""} className="h-full w-full object-cover" onError={() => setFailed(true)} />
+          <img src={src!} alt={name ?? ""} referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={() => setFailed(true)} />
         ) : isGroup ? (
           <Users size={iconSize[size]} strokeWidth={1.75} />
         ) : (
