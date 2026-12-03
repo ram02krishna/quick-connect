@@ -158,16 +158,20 @@ export default function ProfilePage() {
     }
   };
 
+  // Accounts created with Google have no password until they choose one here.
+  const hasPassword = user?.hasPassword !== false;
+
   const changePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword.length < 8) return void toast.error("Use at least 8 characters for the new password.");
     if (newPassword !== confirmPassword) return void toast.error("The new passwords don't match.");
-    if (newPassword === currentPassword) return void toast.error("Choose a password you haven't used here before.");
+    if (hasPassword && newPassword === currentPassword) return void toast.error("Choose a password you haven't used here before.");
 
     setChangingPassword(true);
     try {
-      await api.post("/auth/change-password", { currentPassword, newPassword });
-      toast.success("Password changed");
+      await api.post("/auth/change-password", hasPassword ? { currentPassword, newPassword } : { newPassword });
+      toast.success(hasPassword ? "Password changed" : "Password set");
+      updateUser({ hasPassword: true });
       setCurrentPassword(""); setNewPassword(""); setConfirmPassword("");
     } catch (err) {
       toast.error(apiErrorMessage(err, "Couldn't change your password."));
@@ -271,13 +275,16 @@ export default function ProfilePage() {
           </div>
         </Section>
 
-        <Section title="Password">
+        <Section
+          title="Password"
+          description={hasPassword ? undefined : "You signed in with Google, so this account has no password yet. Set one if you'd also like to sign in with your email or username."}
+        >
           <form onSubmit={changePassword} className="space-y-4">
-            {([
+            {(([
               ["Current password", currentPassword, setCurrentPassword, "current-password"],
               ["New password", newPassword, setNewPassword, "new-password"],
               ["Confirm new password", confirmPassword, setConfirmPassword, "new-password"],
-            ] as const).map(([label, value, set, autoComplete], i) => (
+            ] as const).filter(([label]) => hasPassword || label !== "Current password")).map(([label, value, set, autoComplete], i) => (
               <Input
                 key={label}
                 label={label}
@@ -294,8 +301,8 @@ export default function ProfilePage() {
                 ) : undefined}
               />
             ))}
-            <Button type="submit" variant="primary" disabled={changingPassword || !currentPassword || !newPassword || !confirmPassword}>
-              {changingPassword ? "Updating…" : "Update password"}
+            <Button type="submit" variant="primary" disabled={changingPassword || (hasPassword && !currentPassword) || !newPassword || !confirmPassword}>
+              {changingPassword ? (hasPassword ? "Updating…" : "Saving…") : hasPassword ? "Update password" : "Set password"}
             </Button>
           </form>
         </Section>

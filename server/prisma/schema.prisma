@@ -29,7 +29,10 @@ model User {
   username      String   @unique
   email         String   @unique
   emailVerified Boolean  @default(false)
-  passwordHash  String
+  // Null for accounts that only ever signed in with Google.
+  passwordHash  String?
+  // Google account "sub" (stable unique id) once the account is linked to Google.
+  googleId      String?  @unique
   avatarUrl     String?
   bio           String?
   createdAt     DateTime @default(now())

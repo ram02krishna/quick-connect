@@ -26,6 +26,13 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string(),
   EMAIL_FROM: z.string(),
 
+  // Google OAuth (Sign in with Google). Optional: when unset, the Google endpoint
+  // answers 503 and the rest of the app keeps working exactly as before.
+  GOOGLE_CLIENT_ID: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+
   CLOUDINARY_CLOUD_NAME: z.string(),
   CLOUDINARY_API_KEY: z.string(),
   CLOUDINARY_API_SECRET: z.string(),

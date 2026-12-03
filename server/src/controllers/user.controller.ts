@@ -2,28 +2,17 @@ import type { Request, Response } from "express";
 import { prisma } from "../config/prisma.js";
 import { sendSuccess } from "../utils/ApiResponse.js";
 import { ApiError } from "../utils/ApiError.js";
-import { decryptDeterministic } from "../services/crypto.service.js";
-
-const ownProfileSelect = {
-  id: true,
-  name: true,
-  username: true,
-  email: true,
-  emailVerified: true,
-  avatarUrl: true,
-  bio: true,
-  createdAt: true,
-} as const;
+import { ownUserSelect, toOwnUser } from "../utils/userPayload.js";
 
 export async function getMe(req: Request, res: Response) {
   const user = await prisma.user.findUnique({
     where: { id: req.user!.id },
-    select: ownProfileSelect,
+    select: ownUserSelect,
   });
 
   if (!user) throw new ApiError(404, "User not found");
 
-  sendSuccess(res, "Profile fetched", { user: { ...user, email: decryptDeterministic(user.email) } });
+  sendSuccess(res, "Profile fetched", { user: toOwnUser(user) });
 }
 
 export async function updateMe(req: Request, res: Response) {
@@ -48,14 +37,14 @@ export async function updateMe(req: Request, res: Response) {
         ...(avatarUrl !== undefined && { avatarUrl: avatarUrl || null }),
         ...(username && { username }),
       },
-      select: ownProfileSelect,
+      select: ownUserSelect,
     });
   } catch (error: any) {
     if (error?.code === "P2002") throw new ApiError(409, "That username is already taken");
     throw error;
   }
 
-  sendSuccess(res, "Profile updated", { user: { ...updated, email: decryptDeterministic(updated.email) } });
+  sendSuccess(res, "Profile updated", { user: toOwnUser(updated) });
 }
 
 export async function searchUsers(req: Request, res: Response) {

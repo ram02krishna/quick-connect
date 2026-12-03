@@ -26,6 +26,11 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+const googleSchema = z.object({
+  // The signed ID token (a JWT, typically ~1–1.5 KB) returned by Google Identity Services.
+  credential: z.string().min(20, "Google credential is required").max(8192),
+});
+
 const verifySchema = z.object({
   userId: z.string().uuid("Invalid user ID"),
   otp: z.string().regex(/^\d{6}$/, "Code must be 6 digits"),
@@ -61,13 +66,16 @@ const resetPasswordSchema = z.object({
 });
 
 const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1, "Current password is required"),
+  // Optional only for accounts that signed up with Google and have no password yet; the
+  // service requires it whenever the account does have one.
+  currentPassword: z.string().optional(),
   newPassword: z.string().min(8, "New password must be at least 8 characters").max(100),
 });
 
 router.post("/register", emailLimiter, validate(registerSchema), authController.register);
 router.post("/login", credentialLimiter, validate(loginSchema), authController.login);
 // Logging out must work even when the session token has already expired.
+router.post("/google", credentialLimiter, validate(googleSchema), authController.googleAuth);
 router.post("/logout", authController.logout);
 router.post("/change-password", authenticate, credentialLimiter, validate(changePasswordSchema), authController.changePassword);
 router.post("/verify-email", credentialLimiter, validate(verifySchema), authController.verifyEmail);
