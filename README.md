@@ -37,6 +37,7 @@
 ### Authentication & User Security
 - **Robust Authentication**: JWT-based session tokens with HTTP-only cookies and Authorization headers.
 - **Password Security**: State-of-the-art password hashing using **Argon2id**.
+- **Google Sign-In (OAuth 2.0)**: One-click "Sign in / Sign up with Google". New Google users get a verified account instantly (no OTP); Google accounts are linked to an existing account that has the same verified email.
 - **Email Verification**: 6-digit OTP verification powered by **Resend** and backed by **Upstash Redis** TTL expiration.
 - **Password Recovery & Updates**: Secure forgot-password OTP reset flow and in-app password changes.
 - **Profile Customization**: Update profile avatars, custom usernames, display names, and bios.
@@ -135,7 +136,7 @@ QuickConnect/
 
 The PostgreSQL database schema managed via **Prisma ORM** includes:
 
-- **`User`**: Account credentials, hashed passwords, verification status, avatar, bio, and timestamps.
+- **`User`**: Account credentials, hashed passwords (optional for Google-only accounts), linked Google account ID, verification status, avatar, bio, and timestamps.
 - **`Chat`**: Direct (`DIRECT`) or Group (`GROUP`) conversation entities, group title/avatar, creator ID, and last message pointer.
 - **`ChatMember`**: Junction table mapping users to chats with join timestamps.
 - **`Message`**: Chat messages with support for `TEXT`, `IMAGE`, `VIDEO`, `AUDIO`, `FILE`, and `SYSTEM` message types.
@@ -223,6 +224,57 @@ cd QuickConnect
 
 ---
 
+### 4. Google Sign-In Setup (optional)
+
+Google sign-in is optional: if you skip this, the Google buttons simply don't appear and everything else works as before.
+
+1. Open the [Google Cloud Console](https://console.cloud.google.com/) and create (or pick) a project.
+2. **APIs & Services → OAuth consent screen**: choose *External*, fill in the app name and your email, and save. While the app is in *Testing* mode, add every Google account that should be able to sign in under **Test users** (or click *Publish app* to allow anyone).
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
+   - Application type: **Web application**
+   - **Authorized JavaScript origins**: add `http://localhost:3000` and, for production, your real frontend origin (e.g. `https://app.example.com`). Origins have no trailing slash and no path.
+   - **Authorized redirect URIs**: leave empty. This integration uses Google Identity Services with a signed ID token, so no redirect URI is needed.
+4. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) into **both** places. It must be the same value:
+   ```env
+   # server/.env
+   GOOGLE_CLIENT_ID=1234567890-abc123.apps.googleusercontent.com
+
+   # client/.env.local
+   NEXT_PUBLIC_GOOGLE_CLIENT_ID=1234567890-abc123.apps.googleusercontent.com
+   ```
+   You do **not** need the client secret: the server verifies Google's signed ID token against Google's public keys and checks that it was issued for your client ID.
+5. Apply the database change (adds `User.googleId` and makes `User.passwordHash` optional), install the new server dependency, and restart both apps:
+   ```bash
+   cd server && npm install && npm run db:migrate      # or: npm run db:push
+   cd ../client && npm run dev                          # restart: NEXT_PUBLIC_* values are read at startup/build
+   ```
+   In production, run `npm run db:migrate:prod` instead, and rebuild the client after setting `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
+
+**How it behaves**
+
+| Situation | Result |
+| :--- | :--- |
+| Google account never seen before | Account created: verified email, username generated from the email (e.g. `jane_doe`, with digits added if taken), name and photo from Google. A welcome toast mentions the username, which can be changed in Settings. |
+| Same Google account again | Signs in to the same account (even if the Google email later changes). |
+| Email already registered (verified) | Google is linked to that account; its password keeps working. |
+| Email registered but **never verified** | Google is linked and the email becomes verified, and the old password is removed (it was set by someone who never proved they own the address). Use *Forgot password* to set a new one. |
+| Google account whose email isn't verified by Google | Rejected. |
+| Google-only account tries the password form | Told to use Google. A password can be added in **Settings → Password** or via *Forgot password*. |
+
+**Troubleshooting**
+
+| Symptom | Fix |
+| :--- | :--- |
+| No Google button | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` is empty, or the dev server wasn't restarted / the client wasn't rebuilt after setting it. |
+| Browser console says "The given origin is not allowed for the given client ID" (or `origin_mismatch`) | Add the exact page origin (scheme + host + port, e.g. `http://localhost:3000`) under *Authorized JavaScript origins*. Changes can take a few minutes to apply. |
+| Google shows `access_denied` / "app is being tested" | The consent screen is in *Testing* mode: add the account under *Test users*, or publish the app. |
+| Server answers **503** "Google sign-in isn't configured" | `GOOGLE_CLIENT_ID` is missing in `server/.env`. |
+| Server answers **401** "Google sign-in failed" | Server and client use different client IDs (the server log says "Wrong recipient"), or the server clock is badly off. |
+| Server answers **502** | The server couldn't reach Google to download its public keys; check outbound network access. |
+| Popup closes without signing in | A `Cross-Origin-Opener-Policy: same-origin` response header on your frontend blocks the popup. Use `same-origin-allow-popups` or remove the header. |
+
+---
+
 ## Environment Variables
 
 ### Backend (`server/.env`)
@@ -239,6 +291,7 @@ cd QuickConnect
 | `COOKIE_SECRET` | Yes | Secret key for signed cookies (min 32 chars) | `your_cookie_signing_secret_min_32_chars` |
 | `RESEND_API_KEY` | Yes | Resend API key for OTP delivery | `re_123456789...` |
 | `EMAIL_FROM` | Yes | Sender email address for OTPs | `QuickConnect <onboarding@resend.dev>` |
+| `GOOGLE_CLIENT_ID` | No | Google OAuth Web client ID; enables Google sign-in (same value as the client's) | `1234567890-abc.apps.googleusercontent.com` |
 | `CLOUDINARY_CLOUD_NAME` | Yes | Cloudinary Cloud Name | `your_cloud_name` |
 | `CLOUDINARY_API_KEY` | Yes | Cloudinary API Key | `1234567890` |
 | `CLOUDINARY_API_SECRET` | Yes | Cloudinary API Secret | `your_cloudinary_api_secret` |
@@ -251,6 +304,7 @@ cd QuickConnect
 | :--- | :---: | :--- | :--- |
 | `NEXT_PUBLIC_API_URL` | Yes | Backend REST API endpoint (no trailing slash) | `http://localhost:5000/api` |
 | `NEXT_PUBLIC_WS_URL` | Yes | Backend WebSocket URL (no trailing slash) | `http://localhost:5000` |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | No | Google OAuth Web client ID; shows the Google buttons (same value as the server's) | `1234567890-abc.apps.googleusercontent.com` |
 
 ---
 
@@ -261,12 +315,13 @@ cd QuickConnect
 #### Authentication (`/api/auth`)
 - `POST /api/auth/register` - Create a new user account and send verification OTP
 - `POST /api/auth/login` - Authenticate with email/username and password
+- `POST /api/auth/google` - Sign in **or** sign up with a Google ID token (`{ credential }`); returns `{ token, user, isNewUser }`
 - `POST /api/auth/logout` - Clear user session and authentication cookies
 - `POST /api/auth/verify-email` - Validate email address using 6-digit OTP
 - `POST /api/auth/resend-verification` - Resend verification email OTP
 - `POST /api/auth/forgot-password` - Request password reset OTP
 - `POST /api/auth/reset-password` - Reset password with verified OTP
-- `POST /api/auth/change-password` - Change password for authenticated user
+- `POST /api/auth/change-password` - Change password for authenticated user (accounts created with Google that have no password yet can set one without `currentPassword`)
 
 #### Chats (`/api/chats`)
 - `GET /api/chats` - Retrieve all direct and group conversations for the user
@@ -369,6 +424,7 @@ npm run typecheck
 ## Security & Best Practices
 
 - **Password Storage**: Passwords are saved as one-way Argon2id hashes, protected against brute-force attacks.
+- **Google ID Token Verification**: Google sign-in tokens are verified server-side (signature, issuer, expiry and audience = your client ID) with Google's official library. Only emails Google has verified are accepted, the endpoint only accepts `application/json` (blocks cross-site form posts), and failed attempts are rate-limited like password logins.
 - **Rate Limiting**: API routes are protected by `express-rate-limit` to prevent denial-of-service (DoS) attacks.
 - **Secure Headers**: Hardened using `helmet` middleware.
 - **Input Validation**: All incoming requests and environment variables are strictly verified at runtime using `zod`.
@@ -415,3 +471,14 @@ Built by [Ramkrishna](https://github.com/ram02krishna)
 
 ### Upgrading over an existing checkout
 If you copied these files on top of your old project, delete the old gradient-logo files, which a copy won't remove: `client/app/icon.png` and `client/public/logo.png`. Then hard-refresh (or reopen the tab) because browsers cache favicons aggressively.
+
+---
+
+## Revision notes (Google sign-in)
+
+- **New:** "Sign in / Sign up with Google" on the login and signup pages (`client/components/auth/GoogleButton.tsx`), backed by `POST /api/auth/google` (`server/src/services/google.service.ts`, `auth.service.ts`). See *Google Sign-In Setup* above.
+- **Database:** migration `20261130120000_add_google_auth` adds `User.googleId` (unique) and makes `User.passwordHash` nullable. Run `npm run db:migrate` (dev), `npm run db:migrate:prod` (production) or `npm run db:push`.
+- **Dependencies:** `google-auth-library` added to `server/` (run `npm install` there). No new client dependencies.
+- **Config:** optional `GOOGLE_CLIENT_ID` (server) and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` (client). Leave both empty to keep Google sign-in off.
+- **Behaviour:** `GET/PATCH /api/users/me` and the login response now include `hasPassword` and `hasGoogle`. Password login on a password-less (Google-only) account returns 401 with a message pointing to Google instead of crashing. `POST /api/auth/change-password` no longer requires `currentPassword` when the account has no password yet.
+- Profile avatars now send `referrerPolicy="no-referrer"` (Google's image host can reject requests that carry a referrer).

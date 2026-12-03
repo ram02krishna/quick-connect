@@ -7,6 +7,8 @@ import { ApiError } from "../utils/ApiError.js";
 import { encryptDeterministic, decryptDeterministic } from "./crypto.service.js";
 import { redis } from "../config/redis.js";
 import { sendMail } from "../config/mail.js";
+import { verifyGoogleCredential, type GoogleProfile } from "./google.service.js";
+import { ownUserSelect, toOwnUser } from "../utils/userPayload.js";
 
 const OTP_TTL_SECONDS = 15 * 60;
 const OTP_RESEND_COOLDOWN_SECONDS = 60;
@@ -246,8 +248,16 @@ export async function login(input: LoginInput) {
     where: { OR: [{ username: identifier }, { email: { in: emailLookupValues(identifier) } }] },
   });
 
-  const passwordOk = await argon2.verify(user?.passwordHash ?? (await getDummyHash()), input.password);
-  if (!user || !passwordOk) throw new ApiError(401, "Invalid credentials");
+  // Always run one hash verification so timing doesn't reveal whether the account exists.
+  const verified = await argon2.verify(user?.passwordHash ?? (await getDummyHash()), input.password);
+
+  if (user && !user.passwordHash) {
+    // Created through Google: there is no password to check (and the dummy-hash result above is meaningless).
+    throw new ApiError(401, "This account uses Google sign-in. Please continue with Google.", {
+      usesGoogle: true,
+    });
+  }
+  if (!user || !verified) throw new ApiError(401, "Invalid credentials");
 
   const email = decryptDeterministic(user.email);
 
@@ -267,16 +277,125 @@ export async function login(input: LoginInput) {
 
   return {
     token: createToken(user.id, email),
-    user: {
-      id: user.id,
-      name: user.name,
-      username: user.username,
-      email,
-      avatarUrl: user.avatarUrl,
-      bio: user.bio,
-      emailVerified: user.emailVerified,
-      createdAt: user.createdAt,
-    },
+    user: toOwnUser(user),
+  };
+}
+
+// ─── Google sign-in / sign-up ─────────────────────────────────────────────────
+
+const isUniqueViolation = (error: unknown) => (error as { code?: string } | null)?.code === "P2002";
+
+/** Turns an email / name into a valid username seed: 3–20 chars of a–z, 0–9, _. */
+function usernameSeed(email: string, name: string | null): string {
+  const clean = (value: string) =>
+    value
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "") // strip accents: "é" → "e"
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_+|_+$/g, "");
+
+  let seed = clean(email.split("@")[0] ?? "") || clean(name ?? "") || "user";
+  seed = seed.slice(0, 20).replace(/_+$/, "");
+  if (seed.length < 3) seed = (seed + "user").slice(0, 20);
+  return seed;
+}
+
+/** First free username: the seed itself, then the seed plus a random number. */
+async function pickUsername(seed: string, attempt: number): Promise<string> {
+  for (let i = 0; i < 10; i++) {
+    const candidate = attempt === 0 && i === 0 ? seed : `${seed}${crypto.randomInt(1000, 100000)}`;
+    const taken = await prisma.user.findFirst({
+      where: { username: { equals: candidate, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (!taken) return candidate;
+  }
+  return `${seed}${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+}
+
+/** Google serves a 96px picture by default; ask for a sharper one when the URL allows it. */
+function googleAvatar(picture: string | null): string | null {
+  if (!picture || !picture.startsWith("https://")) return null;
+  return picture.replace(/=s\d+-c$/, "=s256-c");
+}
+
+/**
+ * Finds the account for a verified Google identity, linking or creating it as needed:
+ *   1. already linked to this Google account        → that account
+ *   2. an account with the same email exists        → link Google to it
+ *   3. otherwise                                    → create a new account
+ */
+async function resolveGoogleUser(profile: GoogleProfile, email: string) {
+  // A few attempts cover races (e.g. a double-click creating the same account twice)
+  // and the rare random-username collision.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const linked = await prisma.user.findUnique({ where: { googleId: profile.sub } });
+    if (linked) return { user: linked, isNewUser: false };
+
+    const sameEmail = await prisma.user.findFirst({
+      where: { email: { in: emailLookupValues(email) } },
+    });
+
+    if (sameEmail) {
+      if (sameEmail.googleId && sameEmail.googleId !== profile.sub) {
+        throw new ApiError(409, "This email is already linked to a different Google account.");
+      }
+      try {
+        const user = await prisma.user.update({
+          where: { id: sameEmail.id },
+          data: {
+            googleId: profile.sub,
+            // Google has just proven the person controls this address.
+            emailVerified: true,
+            // A password set on a never-verified sign-up came from someone who hadn't proven they own
+            // the address (it could be a squatter). Drop it; the real owner can set a new one.
+            ...(sameEmail.emailVerified ? {} : { passwordHash: null }),
+            ...(!sameEmail.avatarUrl && googleAvatar(profile.picture)
+              ? { avatarUrl: googleAvatar(profile.picture) }
+              : {}),
+          },
+        });
+        return { user, isNewUser: false };
+      } catch (error) {
+        if (isUniqueViolation(error)) continue; // raced with another request — look again
+        throw error;
+      }
+    }
+
+    const displayName = (profile.name ?? "").trim().slice(0, 50);
+    try {
+      const user = await prisma.user.create({
+        data: {
+          name: displayName.length >= 2 ? displayName : email.split("@")[0].slice(0, 50) || "QuickConnect user",
+          username: await pickUsername(usernameSeed(email, profile.name), attempt),
+          email: encryptDeterministic(email),
+          emailVerified: true,
+          passwordHash: null,
+          googleId: profile.sub,
+          avatarUrl: googleAvatar(profile.picture),
+        },
+      });
+      return { user, isNewUser: true };
+    } catch (error) {
+      if (isUniqueViolation(error)) continue; // username/email/google id just taken — look again
+      throw error;
+    }
+  }
+
+  throw new ApiError(500, "We couldn't finish signing you in with Google. Please try again.");
+}
+
+/** One entry point for both "Sign in with Google" and "Sign up with Google". */
+export async function loginWithGoogle(credential: string) {
+  const profile = await verifyGoogleCredential(credential);
+  const { user, isNewUser } = await resolveGoogleUser(profile, normalizeEmail(profile.email));
+
+  return {
+    token: createToken(user.id, decryptDeterministic(user.email)),
+    user: toOwnUser(user),
+    isNewUser,
   };
 }
 
@@ -320,15 +439,20 @@ export async function resetPassword(userId: string, otp: string, newPassword: st
   return { success: true };
 }
 
-export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
+export async function changePassword(userId: string, currentPassword: string | undefined, newPassword: string) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new ApiError(404, "User not found");
 
-  const passwordOk = await argon2.verify(user.passwordHash, currentPassword);
-  if (!passwordOk) throw new ApiError(400, "Current password is incorrect");
+  // Accounts created with Google start without a password; they may set their first one here.
+  if (user.passwordHash) {
+    if (!currentPassword) throw new ApiError(400, "Current password is required");
 
-  if (currentPassword === newPassword) {
-    throw new ApiError(400, "New password must be different from current password");
+    const passwordOk = await argon2.verify(user.passwordHash, currentPassword);
+    if (!passwordOk) throw new ApiError(400, "Current password is incorrect");
+
+    if (currentPassword === newPassword) {
+      throw new ApiError(400, "New password must be different from current password");
+    }
   }
 
   const passwordHash = await argon2.hash(newPassword);

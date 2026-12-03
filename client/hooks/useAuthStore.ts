@@ -10,6 +10,10 @@ interface UserProfile {
   emailVerified: boolean;
   bio?: string | null;
   createdAt?: string;
+  /** False for accounts created with Google that haven't set a password yet. */
+  hasPassword?: boolean;
+  /** True once the account is linked to a Google account. */
+  hasGoogle?: boolean;
 }
 
 interface AuthState {

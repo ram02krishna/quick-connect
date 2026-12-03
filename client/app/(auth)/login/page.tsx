@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Eye, EyeOff } from "lucide-react";
 import { AuthCard, FormAlert } from "@components/auth/AuthCard";
+import { AuthDivider, GoogleButton, isGoogleAuthEnabled } from "@components/auth/GoogleButton";
 import { Input } from "@components/ui/Input";
 import { Button } from "@components/ui/Button";
 import api, { apiErrorMessage } from "@lib/api";
@@ -22,6 +23,11 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  // Only follow same-site relative redirects (blocks "//evil.com" style open redirects).
+  const safeRedirect =
+    redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//") ? redirectParam : "/chats";
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,9 +39,7 @@ function LoginForm() {
       const { user, token } = res.data.data;
       setAuth(user, token); // the chat layout opens the socket once it sees the token
 
-      // Only follow same-site relative redirects (blocks "//evil.com" style open redirects).
-      const safe = redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//");
-      router.push(safe ? redirectParam : "/chats");
+      router.push(safeRedirect);
     } catch (err: any) {
       const data = err.response?.data?.data;
       if (err.response?.status === 403 && data?.requiresVerification) {
@@ -61,9 +65,22 @@ function LoginForm() {
         </p>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-        {error && <FormAlert tone="error">{error}</FormAlert>}
+      {error && <FormAlert tone="error">{error}</FormAlert>}
 
+      {isGoogleAuthEnabled && (
+        <>
+          <GoogleButton
+            text="signin_with"
+            redirectTo={safeRedirect}
+            onError={setError}
+            onBusyChange={setGoogleBusy}
+            disabled={loading}
+          />
+          <AuthDivider />
+        </>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
         <Input
           label="Username or email"
           value={identifier}
@@ -72,7 +89,7 @@ function LoginForm() {
           autoCapitalize="none"
           autoFocus
           required
-          disabled={loading}
+          disabled={loading || googleBusy}
         />
 
         <div>
@@ -83,7 +100,7 @@ function LoginForm() {
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="current-password"
             required
-            disabled={loading}
+            disabled={loading || googleBusy}
             trailing={
               <button
                 type="button"
@@ -100,7 +117,7 @@ function LoginForm() {
           </Link>
         </div>
 
-        <Button type="submit" size="lg" className="w-full" disabled={loading || !identifier || !password}>
+        <Button type="submit" size="lg" className="w-full" disabled={loading || googleBusy || !identifier || !password}>
           {loading ? "Signing in…" : "Sign in"}
         </Button>
       </form>

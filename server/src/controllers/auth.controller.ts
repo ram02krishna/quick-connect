@@ -1,6 +1,7 @@
 import type { CookieOptions, Request, Response } from "express";
 import * as authService from "../services/auth.service.js";
 import { sendSuccess } from "../utils/ApiResponse.js";
+import { ApiError } from "../utils/ApiError.js";
 import { env } from "../config/env.js";
 
 const isProd = env.NODE_ENV === "production";
@@ -13,6 +14,12 @@ const cookieOptions: CookieOptions = {
   path: "/",
 };
 
+const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function setSessionCookie(res: Response, token: string) {
+  res.cookie("token", token, { ...cookieOptions, maxAge: SESSION_MAX_AGE_MS });
+}
+
 export async function register(req: Request, res: Response) {
   const { name, username, email, password } = req.body;
   const user = await authService.register({ name, username, email, password });
@@ -23,8 +30,26 @@ export async function login(req: Request, res: Response) {
   const { identifier, password } = req.body;
   const { token, user } = await authService.login({ identifier, password });
 
-  res.cookie("token", token, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
+  setSessionCookie(res, token);
   return sendSuccess(res, "Logged in successfully", { token, user });
+}
+
+/** Sign in OR sign up with a Google ID token ("credential") from Google Identity Services. */
+export async function googleAuth(req: Request, res: Response) {
+  // Only JSON from our own client (CORS-restricted) — a cross-site HTML form can't send this,
+  // which blocks "login CSRF" where an attacker signs a victim's browser into the attacker's account.
+  if (!req.is("application/json")) {
+    throw new ApiError(415, "Content-Type must be application/json");
+  }
+
+  const { token, user, isNewUser } = await authService.loginWithGoogle(req.body.credential);
+
+  setSessionCookie(res, token);
+  return sendSuccess(
+    res,
+    isNewUser ? "Account created with Google" : "Logged in successfully",
+    { token, user, isNewUser }
+  );
 }
 
 export async function logout(_req: Request, res: Response) {

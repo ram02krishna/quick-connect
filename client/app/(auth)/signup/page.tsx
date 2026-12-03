@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Eye, EyeOff } from "lucide-react";
 import { AuthCard, FormAlert } from "@components/auth/AuthCard";
+import { AuthDivider, GoogleButton, isGoogleAuthEnabled } from "@components/auth/GoogleButton";
 import { Input } from "@components/ui/Input";
 import { Button } from "@components/ui/Button";
 import api, { apiErrorMessage } from "@lib/api";
@@ -23,6 +24,7 @@ export default function SignupPage() {
   const [touched, setTouched] = useState({ username: false, password: false });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
 
   const usernameError =
     touched.username && username && !USERNAME_RE.test(username)
@@ -63,10 +65,17 @@ export default function SignupPage() {
         </p>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-        {error && <FormAlert tone="error">{error}</FormAlert>}
+      {error && <FormAlert tone="error">{error}</FormAlert>}
 
-        <Input label="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoFocus required disabled={loading} />
+      {isGoogleAuthEnabled && (
+        <>
+          <GoogleButton text="signup_with" onError={setError} onBusyChange={setGoogleBusy} disabled={loading} />
+          <AuthDivider label="or sign up with email" />
+        </>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <Input label="Full name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoFocus={!isGoogleAuthEnabled} required disabled={loading || googleBusy} />
 
         <Input
           label="Username"
@@ -78,10 +87,10 @@ export default function SignupPage() {
           autoComplete="username"
           autoCapitalize="none"
           required
-          disabled={loading}
+          disabled={loading || googleBusy}
         />
 
-        <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required disabled={loading} />
+        <Input label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required disabled={loading || googleBusy} />
 
         <Input
           label="Password"
@@ -92,7 +101,7 @@ export default function SignupPage() {
           error={passwordError}
           autoComplete="new-password"
           required
-          disabled={loading}
+          disabled={loading || googleBusy}
           trailing={
             <button
               type="button"
@@ -105,7 +114,7 @@ export default function SignupPage() {
           }
         />
 
-        <Button type="submit" size="lg" className="w-full" disabled={loading || !canSubmit}>
+        <Button type="submit" size="lg" className="w-full" disabled={loading || googleBusy || !canSubmit}>
           {loading ? "Creating account…" : "Create account"}
         </Button>
       </form>
