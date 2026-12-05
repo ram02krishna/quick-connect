@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, CheckCheck, Mic, Phone, Video } from "lucide-react";
 import { Wordmark } from "@components/Logo";
+import { FooterWordmark } from "@components/FooterWordmark";
 import { ThemeToggle } from "@components/ThemeToggle";
 
 const capabilities = [
@@ -128,10 +129,25 @@ export default function LandingPage() {
         </section>
       </main>
 
-      <footer className="border-t border-line">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-3 px-5 py-8 text-sm text-muted sm:flex-row sm:items-center sm:px-8">
-          <Wordmark size={20} className="text-ink [&>span]:text-base" />
-          <p>© {new Date().getFullYear()} QuickConnect</p>
+      <footer className="border-t border-line bg-paper">
+        <div className="mx-auto max-w-6xl overflow-hidden px-5 pt-10 sm:px-8 sm:pt-14">
+          <div className="-mb-1.5 sm:-mb-3">
+            <FooterWordmark />
+          </div>
+        </div>
+        <div className="border-t border-line">
+          <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-3 px-5 py-6 text-sm text-muted sm:flex-row sm:items-center sm:px-8">
+            <Wordmark size={20} className="text-ink [&>span]:text-base" />
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              <Link href="/login" className="hover:text-ink">
+                Sign in
+              </Link>
+              <Link href="/signup" className="hover:text-ink">
+                Get started
+              </Link>
+              <p>© {new Date().getFullYear()} QuickConnect</p>
+            </div>
+          </div>
         </div>
       </footer>
     </div>
