@@ -69,7 +69,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     socket.on("message:new", async (message) => {
       const chats = useChatStore.getState();
       const myId = useAuthStore.getState().user?.id;
-      const fromOther = message.senderId !== myId;
+      const fromOther = message.senderId !== myId; // Check whether message came from another user
       const isSystem = message.type === "SYSTEM";
 
       let fetchedUnread: number | null = null;
@@ -82,14 +82,14 @@ export const useSocketStore = create<SocketState>((set, get) => ({
           console.error("Failed to fetch new chat details:", err);
         }
       }
-
+      // Insert the message into the zustand chat store
       useChatStore.getState().addMessage(message.chatId, message);
 
       if (fromOther && !isSystem) {
         const viewing =
           useChatStore.getState().selectedChatId === message.chatId && document.visibilityState === "visible";
         if (!viewing && fetchedUnread === null) useChatStore.getState().incrementUnread(message.chatId);
-
+        // If the message is not read yet, send a delivery receipt
         socket.emit("message:delivered", { messageId: message.id, chatId: message.chatId });
       }
 
