@@ -1,21 +1,40 @@
 import crypto from "crypto";
 import { env } from "../config/env.js";
 
-// derive a 32-byte key from the JWT secret bcz AES-256 requires exactly 256 bits(32bytes) key
-const KEY = crypto.scryptSync(
-  env.JWT_SECRET || "default_secure_key_fallback_32_bytes_long",
-  "salt-for-db-encryption",
-  32
-);
-
-// deterministic encryption — same input always gives same output
-// used for emails so we can query them by exact match
+const SALT = "salt-for-db-encryption";
 const ALGORITHM = "aes-256-cbc";
-// AES -> Advanced Encyption Standard
-// 256 -> 256 - bit Key
-// CBC -> Cipher Block Chaining
+const STATIC_IV = Buffer.alloc(16, 0);
+const ENCRYPTED_MSG_PATTERN = /^[0-9a-f]{32}:[0-9a-f]+$/i;
 
-const STATIC_IV = Buffer.alloc(16, 0); //Creates a 16 - byte initilaization Vector
+function deriveKey(secret: string): Buffer {
+  return crypto.scryptSync(secret, SALT, 32);
+}
+
+const PRIMARY_SECRET = env.ENCRYPTION_KEY || env.JWT_SECRET || "default_secure_key_fallback_32_bytes_long";
+const KEY = deriveKey(PRIMARY_SECRET);
+
+// Fallback keys allow reading older rows when JWT_SECRET / ENCRYPTION_KEY rotates or differs between envs.
+const DECRYPT_KEYS: Buffer[] = [
+  KEY,
+  ...(env.ENCRYPTION_KEY && env.JWT_SECRET && env.ENCRYPTION_KEY !== env.JWT_SECRET
+    ? [deriveKey(env.JWT_SECRET)]
+    : []),
+  ...(env.LEGACY_ENCRYPTION_KEYS
+    ? env.LEGACY_ENCRYPTION_KEYS.split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0 && s !== PRIMARY_SECRET)
+        .map(deriveKey)
+    : []),
+];
+
+let warnedDecryptFailure = false;
+function warnOnceOnDecryptFailure() {
+  if (warnedDecryptFailure) return;
+  warnedDecryptFailure = true;
+  console.warn(
+    "[crypto] Failed to decrypt stored message(s). Check that ENCRYPTION_KEY / JWT_SECRET in server/.env matches the secret used when this database was written."
+  );
+}
 
 export function encryptDeterministic(text: string | null | undefined): string {
   if (!text) return "";
@@ -24,24 +43,23 @@ export function encryptDeterministic(text: string | null | undefined): string {
   encrypted += cipher.final("base64");
   return encrypted;
 }
-// suppose two users have the same email so it is difficult to find them using normal encryption
-// Using deterministic encryption will generate same encrypted email for the same email
-// Hence using this we can find them
 
 export function decryptDeterministic(ciphertext: string | null | undefined): string {
   if (!ciphertext) return "";
-  try {
-    const decipher = crypto.createDecipheriv(ALGORITHM, KEY, STATIC_IV);
-    let decrypted = decipher.update(ciphertext, "base64", "utf8");
-    decrypted += decipher.final("utf8");
-    return decrypted;
-  } catch {
-    return ciphertext;
+  for (const key of DECRYPT_KEYS) {
+    try {
+      const decipher = crypto.createDecipheriv(ALGORITHM, key, STATIC_IV);
+      let decrypted = decipher.update(ciphertext, "base64", "utf8");
+      decrypted += decipher.final("utf8");
+      return decrypted;
+    } catch {
+      // try next key
+    }
   }
+  return ciphertext;
 }
 
 // non-deterministic encryption — uses a random IV each time
-// used for message content
 export function encryptMessage(text: string | null | undefined): string {
   if (!text) return "";
   const iv = crypto.randomBytes(16);
@@ -53,23 +71,28 @@ export function encryptMessage(text: string | null | undefined): string {
 
 export function decryptMessage(ciphertext: string | null | undefined): string {
   if (!ciphertext) return "";
-  try {
-    const parts = ciphertext.split(":");
-    if (parts.length !== 2) {
-      return ciphertext;
-    }
-    const iv = Buffer.from(parts[0], "hex");
-    const encryptedText = parts[1];
-    const decipher = crypto.createDecipheriv(ALGORITHM, KEY, iv);
-    let decrypted = decipher.update(encryptedText, "hex", "utf8");
-    decrypted += decipher.final("utf8");
-    return decrypted;
-  } catch {
+  if (!ENCRYPTED_MSG_PATTERN.test(ciphertext)) {
     return ciphertext;
   }
+
+  const [ivHex, encryptedText] = ciphertext.split(":");
+  const iv = Buffer.from(ivHex, "hex");
+
+  for (const key of DECRYPT_KEYS) {
+    try {
+      const decipher = crypto.createDecipheriv(ALGORITHM, key, iv);
+      let decrypted = decipher.update(encryptedText, "hex", "utf8");
+      decrypted += decipher.final("utf8");
+      return decrypted;
+    } catch {
+      // try next key
+    }
+  }
+
+  warnOnceOnDecryptFailure();
+  return "[Unable to decrypt message — encryption key mismatch]";
 }
 
-// generates a secure random hex token (for invite links etc.)
 export function generateSecureToken(bytes = 32): string {
   return crypto.randomBytes(bytes).toString("hex");
 }
