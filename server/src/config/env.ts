@@ -21,6 +21,16 @@ const envSchema = z.object({
 
   JWT_SECRET: z.string().min(32),
 
+  // Optional dedicated secret for DB encryption (defaults to JWT_SECRET).
+  ENCRYPTION_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+  LEGACY_ENCRYPTION_KEYS: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+
   COOKIE_SECRET: z.string().min(32),
 
   RESEND_API_KEY: z.string(),
