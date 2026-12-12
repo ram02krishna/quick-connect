@@ -2,30 +2,23 @@
 node_modules/
 
 # Build output
-dist/
 .next/
+out/
+*.tsbuildinfo
 
 # Environment variables
-
 .env
 .env.local
-.env.production
-
-# Uploads
-uploads/
-
-# Prisma
-prisma/migrations/
+.env*.local
+!.env.local.example
 
 # Logs
 logs/
 *.log
 npm-debug.log*
 
-# OS
+# OS & Editors
 .DS_Store
 Thumbs.db
-
-# IDE
 .vscode/
 .idea/
