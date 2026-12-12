@@ -94,21 +94,23 @@
 ## Architecture & Project Structure
 
 ```text
-QuickConnect/
+quick-connect/
 ├── client/                     # Next.js 15 Frontend Application
 │   ├── app/                    # Next.js App Router
-│   │   ├── (auth)/             # Authentication routes (login, signup, verify, forgot-password)
+│   │   ├── (auth)/             # Authentication routes (login, signup, verify-email, forgot-password)
 │   │   ├── (chat)/             # Protected chat application routes (chats, profile)
-│   │   ├── globals.css         # Tailwind CSS v4 design system
+│   │   ├── globals.css         # Tailwind CSS v4 design tokens & styles
 │   │   ├── layout.tsx          # Root HTML layout and providers
-│   │   └── page.tsx            # Interactive landing page
+│   │   └── page.tsx            # Landing page
 │   ├── components/             # Reusable UI components
-│   │   ├── auth/               # Auth cards and forms
-│   │   ├── chat/               # Chat bubbles, input, header, call overlay, lightbox
+│   │   ├── auth/               # Auth cards and Google sign-in button
+│   │   ├── chat/               # Message bubbles, input, header, call overlay, lightbox
 │   │   ├── profile/            # User profile management panel
 │   │   ├── sidebar/            # Conversation list, search, group creation modal
-│   │   └── ui/                 # Core button, input, dialog, and dropdown primitives
-│   ├── hooks/                  # Zustand stores (useAuthStore, useChatStore, useCallStore, useSocketStore)
+│   │   ├── ui/                 # Core button, input, dialog, and avatar primitives
+│   │   ├── FooterWordmark.tsx  # Outlined footer display wordmark
+│   │   └── Logo.tsx            # Brand logo mark and wordmark
+│   ├── hooks/                  # Zustand stores (useAuthStore, useChatStore, useCallStore, useSocketStore, useUIStore)
 │   ├── lib/                    # Axios API client and utility helpers
 │   └── package.json            # Client package dependencies
 │
@@ -118,15 +120,16 @@ QuickConnect/
 │   ├── src/
 │   │   ├── config/             # Config loaders (env, prisma, redis, mail, cloudinary)
 │   │   ├── controllers/        # Request handlers (auth, chat, message, user, media)
-│   │   ├── middleware/         # Express middlewares (auth, validation, error handler)
+│   │   ├── middleware/         # Express middlewares (auth, rate limits, validation, error handler)
 │   │   ├── routes/             # Express API routes
-│   │   ├── services/           # Business logic (auth, chat, message, crypto, media)
+│   │   ├── services/           # Business logic (auth, chat, message, crypto, google, media, membership)
 │   │   ├── sockets/            # Socket.io handlers (chat events, presence, WebRTC calls)
-│   │   ├── utils/              # Utility functions
+│   │   ├── utils/              # Utility functions and validators
 │   │   ├── app.ts              # Express application setup
 │   │   └── server.ts           # HTTP server and Socket.io bootstrap
 │   └── package.json            # Server package dependencies
 │
+├── .gitignore
 └── README.md                   # Project documentation
 ```
 
@@ -162,8 +165,8 @@ Make sure you have the following installed/configured:
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/ram02krishna/QuickConnect.git
-cd QuickConnect
+git clone https://github.com/ram02krishna/quick-connect.git
+cd quick-connect
 ```
 
 ---
@@ -288,6 +291,8 @@ Google sign-in is optional: if you skip this, the Google buttons simply don't ap
 | `UPSTASH_REDIS_REST_URL` | Yes | Upstash Redis REST API URL | `https://xxxx.upstash.io` |
 | `UPSTASH_REDIS_REST_TOKEN` | Yes | Upstash Redis REST API Token | `AXXX...` |
 | `JWT_SECRET` | Yes | Secret key for signing JWTs (min 32 chars) | `your_super_secret_jwt_key_min_32_chars` |
+| `ENCRYPTION_KEY` | No | Optional dedicated secret for DB encryption (defaults to `JWT_SECRET`) | `your_db_encryption_secret_32_chars` |
+| `LEGACY_ENCRYPTION_KEYS` | No | Comma-separated fallback keys when rotating encryption secrets | `old_key_1,old_key_2` |
 | `COOKIE_SECRET` | Yes | Secret key for signed cookies (min 32 chars) | `your_cookie_signing_secret_min_32_chars` |
 | `RESEND_API_KEY` | Yes | Resend API key for OTP delivery | `re_123456789...` |
 | `EMAIL_FROM` | Yes | Sender email address for OTPs | `QuickConnect <onboarding@resend.dev>` |
@@ -449,36 +454,3 @@ Contributions are welcome! Feel free to open an issue or submit a pull request:
 Built by [Ramkrishna](https://github.com/ram02krishna)
 
 </div>
-
-
----
-
-## Revision notes (UI redesign and bug-fix pass)
-
-### Behaviour changes to be aware of
-- **Sign-in now requires a verified email.** Previously unverified accounts could log in. An unverified user who enters the right password is sent to the verification screen (a fresh code is emailed). Re-registering with an address that was never verified reclaims that account.
-- **OTP codes** are generated with `crypto.randomInt`, allow 5 guesses per code, and can be re-sent once per minute. Forgot-password no longer reveals whether an account exists.
-- **Group permissions are enforced on the server**: only the owner can rename, add or remove members, or delete a group; anyone can leave. If the owner leaves, ownership passes to the longest-standing member.
-- **Deleting a direct conversation removes it for both people** (this is what the API always did; the UI now says so).
-- **Member email addresses are no longer sent to other chat members.**
-- `SYSTEM` messages ("X added Y") can only be created by the server.
-- Search only returns users who have verified their email.
-
-### Configuration
-- `server/.env.example`: the `DATABASE_URL` line had been swallowed by a comment. `RATE_LIMIT_MAX_REQUESTS` now defaults to 1000 per 15 min; login/OTP endpoints have their own stricter limiter that counts failed attempts only.
-- `client/.env.local.example`: optional `NEXT_PUBLIC_TURN_*` variables. Without a TURN relay, calls between some mobile/corporate networks will not connect.
-- New client dependencies: `@fontsource-variable/instrument-sans`, `@fontsource-variable/bricolage-grotesque` (run `npm install` in `client/`).
-
-### Upgrading over an existing checkout
-If you copied these files on top of your old project, delete the old gradient-logo files, which a copy won't remove: `client/app/icon.png` and `client/public/logo.png`. Then hard-refresh (or reopen the tab) because browsers cache favicons aggressively.
-
----
-
-## Revision notes (Google sign-in)
-
-- **New:** "Sign in / Sign up with Google" on the login and signup pages (`client/components/auth/GoogleButton.tsx`), backed by `POST /api/auth/google` (`server/src/services/google.service.ts`, `auth.service.ts`). See *Google Sign-In Setup* above.
-- **Database:** migration `20261130120000_add_google_auth` adds `User.googleId` (unique) and makes `User.passwordHash` nullable. Run `npm run db:migrate` (dev), `npm run db:migrate:prod` (production) or `npm run db:push`.
-- **Dependencies:** `google-auth-library` added to `server/` (run `npm install` there). No new client dependencies.
-- **Config:** optional `GOOGLE_CLIENT_ID` (server) and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` (client). Leave both empty to keep Google sign-in off.
-- **Behaviour:** `GET/PATCH /api/users/me` and the login response now include `hasPassword` and `hasGoogle`. Password login on a password-less (Google-only) account returns 401 with a message pointing to Google instead of crashing. `POST /api/auth/change-password` no longer requires `currentPassword` when the account has no password yet.
-- Profile avatars now send `referrerPolicy="no-referrer"` (Google's image host can reject requests that carry a referrer).
