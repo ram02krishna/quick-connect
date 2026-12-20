@@ -3,16 +3,36 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
+const optionalTrimmed = () =>
+  z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined);
+
 const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "production", "test"])
     .default("development"),
   PORT: z.string().default("5000"),
-  // Normalised: a trailing slash would silently break the CORS origin match.
+  // Supports one origin or a comma-separated allowlist (trailing slashes normalised away).
   CLIENT_URL: z
     .string()
-    .url()
-    .transform((value) => value.replace(/\/+$/, "")),
+    .min(1)
+    .transform((value) =>
+      value
+        .split(",")[0]
+        .trim()
+        .replace(/\/+$/, "")
+    )
+    .refine((value) => {
+      try {
+        new URL(value);
+        return true;
+      } catch {
+        return false;
+      }
+    }, "CLIENT_URL must contain valid URL(s)"),
+  CLIENT_ORIGINS: z.string().optional(),
 
   DATABASE_URL: z.string(),
 
@@ -22,14 +42,8 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32),
 
   // Optional dedicated secret for DB encryption (defaults to JWT_SECRET).
-  ENCRYPTION_KEY: z
-    .string()
-    .optional()
-    .transform((value) => value?.trim() || undefined),
-  LEGACY_ENCRYPTION_KEYS: z
-    .string()
-    .optional()
-    .transform((value) => value?.trim() || undefined),
+  ENCRYPTION_KEY: optionalTrimmed(),
+  LEGACY_ENCRYPTION_KEYS: optionalTrimmed(),
 
   COOKIE_SECRET: z.string().min(32),
 
@@ -38,18 +52,40 @@ const envSchema = z.object({
 
   // Google OAuth (Sign in with Google). Optional: when unset, the Google endpoint
   // answers 503 and the rest of the app keeps working exactly as before.
-  GOOGLE_CLIENT_ID: z
-    .string()
-    .optional()
-    .transform((value) => value?.trim() || undefined),
+  GOOGLE_CLIENT_ID: optionalTrimmed(),
 
   CLOUDINARY_CLOUD_NAME: z.string(),
   CLOUDINARY_API_KEY: z.string(),
   CLOUDINARY_API_SECRET: z.string(),
 
+  // ── WebRTC STUN / TURN configuration (all optional, never hardcoded) ──
+  STUN_URLS: optionalTrimmed(),
+  // Comma-separated turn:/turns: URLs (e.g. coturn).
+  TURN_URLS: optionalTrimmed(),
+  // Preferred for production: coturn `use-auth-secret` REST API HMAC-SHA1 secret.
+  TURN_SECRET: optionalTrimmed(),
+  // Fallback static TURN credentials (kept server-side, never bundled in client JS).
+  TURN_USERNAME: optionalTrimmed(),
+  TURN_CREDENTIAL: optionalTrimmed(),
+  TURN_TTL_SECONDS: z.string().default("3600"),
+  TURN_ICE_TRANSPORT_POLICY: z.enum(["all", "relay"]).default("all"),
+
+  // Hosted TURN provider option 1: Cloudflare Realtime / Calls TURN API.
+  CLOUDFLARE_TURN_KEY_ID: optionalTrimmed(),
+  CLOUDFLARE_TURN_API_TOKEN: optionalTrimmed(),
+
+  // Hosted TURN provider option 2: Metered.ca TURN REST API.
+  METERED_TURN_DOMAIN: optionalTrimmed(),
+  METERED_TURN_API_KEY: optionalTrimmed(),
+
   RATE_LIMIT_WINDOW_MS: z.string().default("900000"),
   RATE_LIMIT_MAX_REQUESTS: z.string().default("1000"),
 });
+
+const rawClientOrigins = (process.env.CLIENT_URL || "")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
 
 const parsed = envSchema.safeParse(process.env);
 
@@ -60,6 +96,13 @@ if (!parsed.success) {
   );
   process.exit(1);
 }
+
+const extraOrigins = (parsed.data.CLIENT_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+export const clientOrigins = [...new Set([...rawClientOrigins, ...extraOrigins])];
 
 export const env = parsed.data;
 

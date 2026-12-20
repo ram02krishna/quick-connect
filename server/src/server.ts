@@ -2,7 +2,7 @@ import { createServer } from "http";
 import { Server } from "socket.io";
 
 import app from "./app.js";
-import { env } from "./config/env.js";
+import { env, clientOrigins } from "./config/env.js";
 import { prisma } from "./config/prisma.js";
 import { initializeSockets } from "./sockets/index.js";
 import { setIO } from "./sockets/io.js";
@@ -12,11 +12,18 @@ const PORT = Number(env.PORT) || 5000;
 
 const httpServer = createServer(app);
 
+const allowedOriginSet = new Set(clientOrigins);
 const io = new Server(httpServer, {
   cors: {
-    origin: env.CLIENT_URL,
+    origin: (origin, callback) => {
+      if (!origin || allowedOriginSet.has(origin.replace(/\/+$/, ""))) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     credentials: true,
   },
+  transports: ["websocket", "polling"],
   connectionStateRecovery: {
     maxDisconnectionDuration: 2 * 60 * 1000,
     skipMiddlewares: true,

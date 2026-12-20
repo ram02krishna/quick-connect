@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Suspense, useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuthStore } from "@hooks/useAuthStore";
 import { useSocketStore } from "@hooks/useSocketStore";
 import { useChatStore } from "@hooks/useChatStore";
@@ -23,6 +23,7 @@ function Splash() {
 
 export default function ChatLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
 
   const token = useAuthStore((s) => s.token);
   const connectSocket = useSocketStore((s) => s.connectSocket);
@@ -53,6 +54,18 @@ export default function ChatLayout({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     if (token) connectSocket(token);
   }, [token, connectSocket]);
+
+  // Handle notification clicks via SPA navigation so active calls are never dropped by a reload.
+  useEffect(() => {
+    const onNavigate = (e: Event) => {
+      const target = (e as CustomEvent<string>).detail;
+      if (typeof target === "string" && target.startsWith("/")) {
+        router.push(target);
+      }
+    };
+    window.addEventListener("qc:navigate", onNavigate);
+    return () => window.removeEventListener("qc:navigate", onNavigate);
+  }, [router]);
 
   // Load the chat list at sign-in and again after a reconnect (messages may have arrived meanwhile).
   useEffect(() => {

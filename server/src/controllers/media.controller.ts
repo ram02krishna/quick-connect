@@ -4,7 +4,7 @@ import { pipeline } from "stream/promises";
 import { prisma } from "../config/prisma.js";
 import * as mediaService from "../services/media.service.js";
 import { cloudinary } from "../config/cloudinary.js";
-import { env } from "../config/env.js";
+import { clientOrigins } from "../config/env.js";
 import { sendSuccess } from "../utils/ApiResponse.js";
 import { ApiError } from "../utils/ApiError.js";
 import { isOwnCloudinaryUrl, sanitizeFileName } from "../utils/validators.js";
@@ -99,7 +99,7 @@ export async function downloadFile(req: Request, res: Response) {
   if (inline) {
     // Let the web client frame it (e.g. PDF preview) while forbidding scripts in the document.
     res.removeHeader("X-Frame-Options");
-    res.setHeader("Content-Security-Policy", `default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self' ${env.CLIENT_URL}`);
+    res.setHeader("Content-Security-Policy", `default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self' ${clientOrigins.join(" ")}`);
   }
 
   const length = upstream.headers.get("content-length");

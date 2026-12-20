@@ -12,21 +12,33 @@ import { cn } from "@lib/utils";
  * Plays everyone else's voice. It lives at the root of the overlay and is never unmounted
  * while a call exists, so minimising/maximising the call can't silence the audio.
  */
-function RemoteAudio({ stream, volume }: { stream: MediaStream; volume: number }) {
+function RemoteAudio({ stream, volume, onAutoplayBlocked }: { stream: MediaStream; volume: number; onAutoplayBlocked: (blocked: boolean) => void }) {
   const ref = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (el.srcObject !== stream) el.srcObject = stream;
-    void el.play().catch(() => undefined);
-  }, [stream]);
+
+    const tryPlay = () => {
+      void el
+        .play()
+        .then(() => onAutoplayBlocked(false))
+        .catch(() => onAutoplayBlocked(true));
+    };
+
+    tryPlay();
+    // Retry automatically when new audio tracks arrive on the stream.
+    const onAddTrack = () => tryPlay();
+    stream.addEventListener("addtrack", onAddTrack);
+    return () => stream.removeEventListener("addtrack", onAddTrack);
+  }, [stream, onAutoplayBlocked]);
 
   useEffect(() => {
     if (ref.current) ref.current.volume = Math.max(0, Math.min(1, volume));
   }, [volume]);
 
-  return <audio ref={ref} autoPlay />;
+  return <audio ref={ref} autoPlay playsInline data-remote-audio="true" />;
 }
 
 function VideoTile({ stream, mirrored, fit = "cover", className }: { stream: MediaStream; mirrored?: boolean; fit?: "cover" | "contain"; className?: string }) {
@@ -84,6 +96,11 @@ export function CallOverlay() {
   const isScreenSharing = useCallStore((s) => s.isScreenSharing);
   const isMinimized = useCallStore((s) => s.isMinimized);
   const callVolume = useCallStore((s) => s.callVolume);
+  const hasRemoteVideo = useCallStore((s) => s.hasRemoteVideo);
+  const hasLocalVideo = useCallStore((s) => s.hasLocalVideo);
+  const audioBlocked = useCallStore((s) => s.audioBlocked);
+  const statusMessage = useCallStore((s) => s.statusMessage);
+  const connectionPath = useCallStore((s) => s.connectionPath);
   const actions = useCallStore.getState;
 
   const [seconds, setSeconds] = useState(0);
@@ -94,33 +111,62 @@ export function CallOverlay() {
   const widgetRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (callState !== "connected") { setSeconds(0); setSwapped(false); return; }
+    if (callState === "idle") {
+      setSeconds(0);
+      setSwapped(false);
+      setPos(null);
+      setShowVolume(false);
+      return;
+    }
+    if (callState !== "connected") return;
     const t = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(t);
   }, [callState]);
-
-  useEffect(() => { if (callState === "idle") { setPos(null); setShowVolume(false); } }, [callState]);
 
   if (callState === "idle" || (!partner && !isGroupCall)) return null;
 
   const title = isGroupCall ? groupChatTitle || "Group call" : partner?.name ?? "";
   const avatar = isGroupCall ? null : partner?.avatarUrl ?? null;
   const connected = callState === "connected";
-  const hasVideo = callType === "video";
-  const canShare = hasVideo && typeof navigator !== "undefined" && "getDisplayMedia" in (navigator.mediaDevices ?? {});
+  const inMediaPhase = callState === "connecting" || callState === "connected" || callState === "reconnecting";
+  const hasVideo = callType === "video" || hasRemoteVideo;
+  const canShare = callType === "video" && hasLocalVideo && typeof navigator !== "undefined" && "getDisplayMedia" in (navigator.mediaDevices ?? {});
 
   const status =
     callState === "incoming" ? `Incoming ${isGroupCall ? "group " : ""}${hasVideo ? "video" : "voice"} call`
     : callState === "outgoing" ? "Calling…"
+    : callState === "connecting" ? statusMessage || "Connecting…"
+    : callState === "reconnecting" ? statusMessage || "Reconnecting…"
+    : statusMessage ? `${formatDuration(seconds)} · ${statusMessage}`
+    : connectionPath === "relay" ? `${formatDuration(seconds)} · Relayed`
     : formatDuration(seconds);
 
   const audioStreams: [string, MediaStream][] = isGroupCall
     ? Object.entries(remoteStreams)
     : remoteStream ? [["peer", remoteStream]] : [];
 
+  const unlockAudio = () => {
+    const els = Array.from(document.querySelectorAll<HTMLAudioElement>('audio[data-remote-audio="true"]'));
+    if (els.length === 0) {
+      actions().setAudioBlocked(false);
+      return;
+    }
+    void Promise.allSettled(els.map((el) => el.play())).then((results) => {
+      const anyBlocked = results.some((r) => r.status === "rejected");
+      actions().setAudioBlocked(anyBlocked);
+    });
+  };
+
   const audioLayer = (
     <div className="hidden">
-      {audioStreams.map(([id, stream]) => <RemoteAudio key={id} stream={stream} volume={callVolume} />)}
+      {audioStreams.map(([id, stream]) => (
+        <RemoteAudio
+          key={id}
+          stream={stream}
+          volume={callVolume}
+          onAutoplayBlocked={(blocked) => actions().setAudioBlocked(blocked)}
+        />
+      ))}
     </div>
   );
 
@@ -162,7 +208,7 @@ export function CallOverlay() {
         aria-label="Call in progress"
       >
         {audioLayer}
-        {hasVideo && connected && mainStream ? (
+        {hasVideo && inMediaPhase && mainStream ? (
           <div className="relative h-32 bg-black">
             <VideoTile stream={mainStream} mirrored={swapped && !isScreenSharing} />
           </div>
@@ -177,7 +223,7 @@ export function CallOverlay() {
         )}
         <div className="flex items-center justify-between gap-1 border-t border-white/10 px-2 py-1.5">
           <button type="button" onClick={() => actions().setIsMinimized(false)} aria-label="Expand call" className="flex h-8 w-8 items-center justify-center rounded hover:bg-white/15"><Maximize2 size={15} /></button>
-          <button type="button" onClick={() => actions().toggleMute()} disabled={!connected} aria-label={isMuted ? "Unmute" : "Mute"} className={cn("flex h-8 w-8 items-center justify-center rounded hover:bg-white/15 disabled:opacity-40", isMuted && "bg-white text-black hover:bg-white")}>
+          <button type="button" onClick={() => actions().toggleMute()} disabled={!inMediaPhase} aria-label={isMuted ? "Unmute" : "Mute"} className={cn("flex h-8 w-8 items-center justify-center rounded hover:bg-white/15 disabled:opacity-40", isMuted && "bg-white text-black hover:bg-white")}>
             {isMuted ? <MicOff size={15} /> : <Mic size={15} />}
           </button>
           <button type="button" onClick={endOrCancel} aria-label="End call" className="flex h-8 w-12 items-center justify-center rounded bg-[#d92d20] hover:bg-[#b42318]"><PhoneOff size={15} /></button>
@@ -190,12 +236,20 @@ export function CallOverlay() {
   const remoteList = Object.entries(remoteStreams);
   const main = swapped ? localStream : remoteStream;
   const pip = swapped ? remoteStream : localStream;
-  const tiles = remoteList.length + (localStream && !isCameraOff ? 1 : 0);
+  const tiles = remoteList.length + (localStream && hasLocalVideo && !isCameraOff ? 1 : 0);
   const gridCols = tiles <= 1 ? "grid-cols-1" : tiles === 2 ? "grid-cols-1 sm:grid-cols-2" : tiles <= 4 ? "grid-cols-2" : "grid-cols-2 lg:grid-cols-3";
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#0b1014] text-white" role="dialog" aria-label={`${title} call`} aria-modal="true">
       {audioLayer}
+
+      {audioBlocked && (
+        <div className="relative z-30 flex items-center justify-center bg-[#b45309] px-4 py-2 text-xs text-white">
+          <button type="button" onClick={unlockAudio} className="font-medium underline underline-offset-2">
+            Audio was blocked by your browser — tap here to enable sound
+          </button>
+        </div>
+      )}
 
       <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
@@ -232,10 +286,10 @@ export function CallOverlay() {
       </header>
 
       <main className="relative z-10 min-h-0 flex-1">
-        {hasVideo && connected ? (
+        {hasVideo && (connected || callState === "reconnecting") ? (
           isGroupCall ? (
             <div className={cn("grid h-full gap-2 p-2 sm:p-4", gridCols)}>
-              {localStream && !isCameraOff && (
+              {localStream && hasLocalVideo && !isCameraOff && (
                 <div className="relative overflow-hidden rounded-lg bg-black">
                   <VideoTile stream={localStream} mirrored={!isScreenSharing} />
                   <span className="absolute bottom-2 left-2 rounded bg-black/60 px-2 py-0.5 text-xs">You{isMuted && " · muted"}</span>
@@ -254,17 +308,17 @@ export function CallOverlay() {
               {main ? <VideoTile stream={main} fit="contain" mirrored={swapped && !isScreenSharing} /> : (
                 <div className="flex h-full flex-col items-center justify-center gap-3 text-white/60">
                   <Avatar src={avatar} name={title} size="xl" />
-                  <p className="text-sm">Waiting for video…</p>
+                  <p className="text-sm">{callState === "reconnecting" ? status : "Waiting for video…"}</p>
                 </div>
               )}
-              {pip && !isCameraOff && (
+              {pip && (swapped ? hasRemoteVideo : hasLocalVideo && !isCameraOff) && (
                 <button type="button" onClick={() => setSwapped((v) => !v)} aria-label="Swap videos" className="absolute right-4 top-2 h-40 w-28 overflow-hidden rounded-lg border-2 border-white/30 bg-black sm:w-36">
                   <VideoTile stream={pip} mirrored={!swapped && !isScreenSharing} />
                 </button>
               )}
             </div>
           )
-        ) : isGroupCall && connected ? (
+        ) : isGroupCall && inMediaPhase ? (
           <ul className="mx-auto flex h-full max-w-xl flex-wrap content-center items-start justify-center gap-6 p-6">
             {[...Object.values(participants), { id: "me", name: "You", avatarUrl: null }].map((p) => (
               <li key={p.id} className="flex w-24 flex-col items-center gap-2 text-center">
@@ -303,11 +357,11 @@ export function CallOverlay() {
           </div>
         ) : (
           <div className="flex items-center gap-3 rounded-full bg-white/10 p-2">
-            <ControlButton label={isMuted ? "Unmute microphone" : "Mute microphone"} active={isMuted} disabled={!connected} onClick={() => actions().toggleMute()}>
+            <ControlButton label={isMuted ? "Unmute microphone" : "Mute microphone"} active={isMuted} disabled={!inMediaPhase} onClick={() => actions().toggleMute()}>
               {isMuted ? <MicOff size={20} /> : <Mic size={20} />}
             </ControlButton>
-            {hasVideo && (
-              <ControlButton label={isCameraOff ? "Turn camera on" : "Turn camera off"} active={isCameraOff} disabled={!connected} onClick={() => actions().toggleCamera()}>
+            {callType === "video" && hasLocalVideo && (
+              <ControlButton label={isCameraOff ? "Turn camera on" : "Turn camera off"} active={isCameraOff} disabled={!inMediaPhase} onClick={() => actions().toggleCamera()}>
                 {isCameraOff ? <VideoOff size={20} /> : <Video size={20} />}
               </ControlButton>
             )}

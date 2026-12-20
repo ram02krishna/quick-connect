@@ -6,8 +6,9 @@ import { useCallStore } from "./useCallStore";
 import { useAuthStore } from "./useAuthStore";
 import { refreshChat } from "@lib/chatLoader";
 import { playChime } from "@lib/sound";
+import { fetchIceConfig } from "@lib/webrtc";
 
-const WS_BASE_URL = process.env.NEXT_PUBLIC_WS_URL || "http://localhost:5000";
+const WS_BASE_URL = (process.env.NEXT_PUBLIC_WS_URL || "http://localhost:5000").replace(/\/+$/, "");
 
 interface SocketState {
   socket: Socket | null;
@@ -26,19 +27,22 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   connectSocket: (token) => {
     const existing = get().socket;
     if (existing) {
-      if (existing.connected || existing.active) return; // already connected or retrying
+      const existingToken = (existing.auth as { token?: string } | undefined)?.token;
+      if (existingToken === token && (existing.connected || existing.active)) return;
       existing.removeAllListeners();
       existing.disconnect();
     }
 
     const socket = io(WS_BASE_URL, {
       auth: { token },
-      transports: ["websocket"],
+      // Prefer WebSocket, fall back to HTTP long-polling on restrictive firewalls/mobile proxies.
+      transports: ["websocket", "polling"],
+      upgrade: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 300,
       reconnectionDelayMax: 4000,
-      timeout: 10000,
+      timeout: 15000,
     });
 
     let hasConnectedBefore = false;
@@ -49,9 +53,15 @@ export const useSocketStore = create<SocketState>((set, get) => ({
         reconnectCount: hasConnectedBefore && !socket.recovered ? s.reconnectCount + 1 : s.reconnectCount,
       }));
       hasConnectedBefore = true;
+      useCallStore.getState().handleSocketConnected();
+      // Pre-warm STUN/TURN configuration so placing or answering a call is fast.
+      void fetchIceConfig();
     });
 
-    socket.on("disconnect", () => set({ isConnected: false }));
+    socket.on("disconnect", () => {
+      set({ isConnected: false });
+      useCallStore.getState().handleSocketDisconnected();
+    });
 
     socket.on("connect_error", (err) => {
       // An expired/invalid token will never succeed — send the user back to sign in.
@@ -124,13 +134,17 @@ export const useSocketStore = create<SocketState>((set, get) => ({
 
     const calls = () => useCallStore.getState();
     socket.on("call:incoming", (p) => calls().receiveCall(p));
-    socket.on("call:answered", (p) => calls().handleAnswer(p.fromUserId, p.sdp));
-    socket.on("call:declined", (p) => calls().handlePeerDeclined(p.fromUserId, p.reason));
-    socket.on("call:ended", (p) => calls().handlePeerEnded(p.fromUserId));
-    socket.on("call:unavailable", (p) => calls().handlePeerUnavailable(p.targetUserId));
-    socket.on("call:ice-candidate", (p) => calls().handleIceCandidate(p.candidate, p.fromUserId));
+    socket.on("call:answered", (p) => calls().handleAnswer(p.fromUserId, p.sdp, p.callId));
+    socket.on("call:declined", (p) => calls().handlePeerDeclined(p.fromUserId, p.reason, p.callId));
+    socket.on("call:ended", (p) => calls().handlePeerEnded(p.fromUserId, p.callId));
+    socket.on("call:unavailable", (p) => calls().handlePeerUnavailable(p.targetUserId, p.callId));
+    socket.on("call:ice-candidate", (p) => calls().handleIceCandidate(p.candidate, p.fromUserId, p.callId));
+    socket.on("call:handled", (p) => calls().handleCallHandled(p));
+    socket.on("call:peer-reconnecting", (p) => calls().handlePeerReconnecting(p));
+    socket.on("call:peer-reconnected", (p) => calls().handlePeerReconnected(p));
+    socket.on("call:sync-state", (p) => calls().handleSyncState(p));
 
-    // ── group calls ─────────────────────────────────────────────────────────
+    // ── group calls & 1:1 renegotiation ─────────────────────────────────────
 
     socket.on("call:incoming-group", (p) => calls().receiveGroupCall(p));
     socket.on("call:participant-joined", (p) => void calls().handleParticipantJoined(p.chatId, p.userId));
@@ -145,8 +159,8 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       if (p.status === "accepted") toast.success(`${name} joined the call`);
       else toast.info(`${name} declined the call`);
     });
-    socket.on("call:offer", (p) => void calls().handleGroupOffer(p.fromUserId, p.sdp, p.callType));
-    socket.on("call:answer", (p) => void calls().handleGroupAnswer(p.fromUserId, p.sdp));
+    socket.on("call:offer", (p) => void calls().handleOffer(p.fromUserId, p.sdp, p.callType, p.callId, p.iceRestart));
+    socket.on("call:answer", (p) => void calls().handleAnswerSignal(p.fromUserId, p.sdp, p.callId));
 
     set({ socket });
   },
@@ -182,6 +196,7 @@ function notify(message: any, isIncoming: boolean) {
   const n = new Notification(message.sender?.name || "New message", { body, tag: message.chatId });
   n.onclick = () => {
     window.focus();
-    window.location.href = `/chats/${message.chatId}`;
+    // Navigate via SPA router event so clicking a notification doesn't drop an active call.
+    window.dispatchEvent(new CustomEvent("qc:navigate", { detail: `/chats/${message.chatId}` }));
   };
 }

@@ -6,12 +6,13 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import { rateLimit } from "express-rate-limit";
 
-import { env } from "./config/env.js";
+import { env, clientOrigins } from "./config/env.js";
 import authRoutes from "./routes/auth.routes.js";
 import userRoutes from "./routes/user.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
 import messageRoutes from "./routes/message.routes.js";
 import mediaRoutes from "./routes/media.routes.js";
+import callRoutes from "./routes/call.routes.js";
 import { errorHandler } from "./middleware/error.js";
 
 const app = express();
@@ -23,17 +24,23 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-        "frame-ancestors": ["'self'", env.CLIENT_URL || "http://localhost:3000"],
+        "frame-ancestors": ["'self'", ...clientOrigins],
       },
     },
     frameguard: false,
   })
 );
 
-// CORS
+// CORS (supports comma-separated CLIENT_URL allowlist without wildcards)
+const allowedOriginSet = new Set(clientOrigins);
 app.use(
   cors({
-    origin: env.CLIENT_URL,
+    origin: (origin, callback) => {
+      if (!origin || allowedOriginSet.has(origin.replace(/\/+$/, ""))) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "x-device-name", "x-device-type"],
@@ -92,6 +99,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/chats", chatRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/media", mediaRoutes);
+app.use("/api/calls", callRoutes);
 
 // 404 handler
 app.use((_req: Request, res: Response) => {
