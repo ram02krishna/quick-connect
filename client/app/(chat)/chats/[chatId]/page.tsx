@@ -38,7 +38,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMatch, setActiveMatch] = useState(0);
 
-  const hasLoaded = useRef(false);
+  const loadedChatIdRef = useRef<string | null>(null);
 
   // ── which chat is open ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -50,8 +50,8 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
 
   // If the chat disappears (deleted, or you were removed) leave the page.
   useEffect(() => {
-    if (hasLoaded.current && !chatExists) router.replace("/chats");
-  }, [chatExists, router]);
+    if (loadedChatIdRef.current === chatId && !chatExists) router.replace("/chats");
+  }, [chatId, chatExists, router]);
 
   // ── socket room ─────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -68,7 +68,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
       try {
         await refreshChat(chatId);
         if (cancelled) return;
-        hasLoaded.current = true;
+        loadedChatIdRef.current = chatId;
         await loadLatestMessages(chatId);
       } catch (err: any) {
         if (cancelled) return;

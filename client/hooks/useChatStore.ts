@@ -118,7 +118,11 @@ export const useChatStore = create<ChatState>()(
 
       setIsChatsLoading: (val) => set({ isChatsLoading: val }),
       setChats: (chats) => set({ chats, isChatsLoading: false }),
-      clearStore: () =>
+      clearStore: () => {
+        for (const key of Object.keys(typingTimeouts)) {
+          clearTimeout(typingTimeouts[key]);
+          delete typingTimeouts[key];
+        }
         set({
           chats: [],
           messages: {},
@@ -127,7 +131,8 @@ export const useChatStore = create<ChatState>()(
           onlineStatuses: {},
           hasMoreMessages: {},
           isChatsLoading: true,
-        }),
+        });
+      },
 
       upsertChat: (chat) =>
         set((state) => {
@@ -207,7 +212,12 @@ export const useChatStore = create<ChatState>()(
               ? {
                   ...chat,
                   lastMessage: chat.lastMessage
-                    ? { ...chat.lastMessage, content: "This message was deleted", type: "TEXT" }
+                    ? {
+                        ...chat.lastMessage,
+                        content: "This message was deleted",
+                        type: "TEXT",
+                        deletedForEveryoneAt: new Date().toISOString(),
+                      }
                     : chat.lastMessage,
                 }
               : chat
@@ -304,6 +314,7 @@ export const useChatStore = create<ChatState>()(
                   content: realMessage.content,
                   createdAt: realMessage.createdAt,
                   sender: { id: realMessage.senderId, name: realMessage.sender.name },
+                  receipts: realMessage.receipts ?? [],
                 },
               };
             }
@@ -342,15 +353,25 @@ export const useChatStore = create<ChatState>()(
           };
         }),
 
-      deleteChat: (chatId) =>
+      deleteChat: (chatId) => {
+        const prefix = `${chatId}:`;
+        for (const key of Object.keys(typingTimeouts)) {
+          if (key.startsWith(prefix)) {
+            clearTimeout(typingTimeouts[key]);
+            delete typingTimeouts[key];
+          }
+        }
         set((state) => {
           const isSelected = state.selectedChatId === chatId;
+          const { [chatId]: _t, ...remainingTyping } = state.typingStatuses;
           return {
             chats: state.chats.filter((c) => c.id !== chatId),
             messages: Object.fromEntries(Object.entries(state.messages).filter(([id]) => id !== chatId)),
+            typingStatuses: remainingTyping,
             selectedChatId: isSelected ? null : state.selectedChatId,
           };
-        }),
+        });
+      },
 
       updateReceipt: (chatId, messageId, receipt) =>
         set((state) => {

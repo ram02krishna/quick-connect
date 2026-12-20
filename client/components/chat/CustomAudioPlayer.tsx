@@ -26,17 +26,26 @@ export function CustomAudioPlayer({ src, onDownload }: CustomAudioPlayerProps) {
   const [rateIndex, setRateIndex] = useState(0);
 
   useEffect(() => {
+    let disposed = false;
+    setPlaying(false);
+    setCurrent(0);
+    setDuration(0);
+    setLoading(true);
+    setFailed(false);
+
     const audio = new Audio();
     audio.preload = "metadata";
     audio.src = src;
     audioRef.current = audio;
 
     const onMeta = () => {
+      if (disposed) return;
       // Browser-recorded WebM voice notes report an infinite duration until the end is
       // reached. Seeking far past the end forces the real length to be calculated.
       if (audio.duration === Infinity) {
         const fixDuration = () => {
           audio.removeEventListener("timeupdate", fixDuration);
+          if (disposed) return;
           audio.currentTime = 0;
           setDuration(audio.duration);
         };
@@ -47,20 +56,33 @@ export function CustomAudioPlayer({ src, onDownload }: CustomAudioPlayerProps) {
       }
       setLoading(false);
     };
-    const onTime = () => { if (audio.duration !== Infinity) setCurrent(audio.currentTime); };
-    const onEnd = () => { setPlaying(false); setCurrent(0); audio.currentTime = 0; };
+    const onCanPlay = () => { if (!disposed) setLoading(false); };
+    const onTime = () => { if (!disposed && audio.duration !== Infinity) setCurrent(audio.currentTime); };
+    const onPlay = () => { if (!disposed) setPlaying(true); };
+    const onPause = () => { if (!disposed) setPlaying(false); };
+    const onEnd = () => { if (!disposed) { setPlaying(false); setCurrent(0); audio.currentTime = 0; } };
+    const onError = () => { if (!disposed) { setFailed(true); setLoading(false); } };
 
     audio.addEventListener("loadedmetadata", onMeta);
-    audio.addEventListener("canplay", () => setLoading(false));
+    audio.addEventListener("canplay", onCanPlay);
     audio.addEventListener("timeupdate", onTime);
-    audio.addEventListener("play", () => setPlaying(true));
-    audio.addEventListener("pause", () => setPlaying(false));
+    audio.addEventListener("play", onPlay);
+    audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnd);
-    audio.addEventListener("error", () => { setFailed(true); setLoading(false); });
+    audio.addEventListener("error", onError);
 
     return () => {
+      disposed = true;
+      audio.removeEventListener("loadedmetadata", onMeta);
+      audio.removeEventListener("canplay", onCanPlay);
+      audio.removeEventListener("timeupdate", onTime);
+      audio.removeEventListener("play", onPlay);
+      audio.removeEventListener("pause", onPause);
+      audio.removeEventListener("ended", onEnd);
+      audio.removeEventListener("error", onError);
       audio.pause();
       if (activeAudio === audio) activeAudio = null;
+      if (audioRef.current === audio) audioRef.current = null;
       audio.removeAttribute("src");
       audio.load();
     };

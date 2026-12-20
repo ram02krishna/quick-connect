@@ -87,6 +87,12 @@ export const MessageList = memo(function MessageList({
   // this the list jumped to the top of the newly loaded page.
   const firstItemIndex = useRef(START_INDEX);
   const anchor = useRef<{ id: string; index: number } | null>(null);
+  const prevChatId = useRef(chatId);
+  if (prevChatId.current !== chatId) {
+    prevChatId.current = chatId;
+    firstItemIndex.current = START_INDEX;
+    anchor.current = null;
+  }
   const firstMessageIndex = items.findIndex((i) => i.kind === "message");
   const firstMessageId = firstMessageIndex >= 0 ? items[firstMessageIndex].id : null;
 

@@ -185,7 +185,7 @@ export async function recordReceipts(
     messages.map(({ id }) =>
       prisma.messageReceipt.upsert({
         where: { messageId_userId: { messageId: id, userId } },
-        update: kind === "read" ? { readAt: now } : { deliveredAt: now },
+        update: kind === "read" ? { readAt: now } : {},
         create:
           kind === "read"
             ? { messageId: id, userId, deliveredAt: now, readAt: now }

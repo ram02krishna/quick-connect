@@ -23,11 +23,18 @@ export async function sendMail({
   html?: string;
   text?: string;
 }) {
-  return resend.emails.send({
+  const result = await resend.emails.send({
     from: env.EMAIL_FROM,
     to,
     subject,
     html: html || "",
     text,
   });
+
+  // Resend SDK v6 resolves with { data: null, error } instead of rejecting on API errors.
+  if (result.error) {
+    throw new Error(result.error.message || "Failed to send email via Resend");
+  }
+
+  return result;
 }

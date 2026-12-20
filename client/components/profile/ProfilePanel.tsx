@@ -44,6 +44,15 @@ export function ProfilePanel({ onClose, chatId }: { onClose: () => void; chatId:
   const [confirming, setConfirming] = useState(false);
   const [viewer, setViewer] = useState<{ url: string; type: "IMAGE" | "VIDEO" | "PDF"; name: string } | null>(null);
 
+  useEffect(() => {
+    setTab(isGroup ? "members" : "media");
+    setEditing(false);
+    setAdding(false);
+    setMemberQuery("");
+    setMemberResults([]);
+    setConfirm(null);
+  }, [chatId, isGroup]);
+
   const attachments = useMemo(() => messages.flatMap((m: any) => (m.deletedForEveryoneAt ? [] : m.attachments ?? [])), [messages]);
   const media = attachments.filter((a: any) => ["IMAGE", "VIDEO"].includes(a.fileType) || /^(image|video)\//.test(a.mimeType ?? ""));
   const files = attachments.filter((a: any) => !media.includes(a) && a.fileType !== "AUDIO" && !(a.mimeType ?? "").startsWith("audio/"));
