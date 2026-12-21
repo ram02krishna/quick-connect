@@ -95,7 +95,7 @@ interface ChatState {
   setSelectedChatId: (chatId: string | null) => void;
   setUserTyping: (chatId: string, userId: string, isTyping: boolean) => void;
   setOnlineStatus: (userId: string, status: string) => void;
-  setOnlineStatuses: (statuses: Record<string, any>) => void;
+  setOnlineStatuses: (statuses: Record<string, string | { status?: "online" | "offline"; lastSeen?: string }>) => void;
   setHasMoreMessages: (chatId: string, hasMore: boolean) => void;
 
   isChatsLoading: boolean;
@@ -398,7 +398,7 @@ export const useChatStore = create<ChatState>()(
           const updatedChats = state.chats.map((c) => {
             if (c.id === chatId && c.lastMessage?.id === messageId) {
               const existingReceipts = c.lastMessage.receipts || [];
-              const existingIndex = existingReceipts.findIndex((r: any) => r.userId === receipt.userId);
+              const existingIndex = existingReceipts.findIndex((r) => r.userId === receipt.userId);
 
               let newReceipts = [...existingReceipts];
               if (existingIndex >= 0) {

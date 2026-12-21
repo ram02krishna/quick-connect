@@ -424,14 +424,19 @@ export async function forgotPassword(identifier: string) {
 }
 
 export async function resetPassword(userId: string, otp: string, newPassword: string) {
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const identifier = userId.trim();
+  const user = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(identifier)
+    ? await prisma.user.findUnique({ where: { id: identifier } })
+    : await prisma.user.findFirst({
+        where: { OR: [{ username: identifier }, { email: { in: emailLookupValues(identifier) } }] },
+      });
   if (!user) throw new ApiError(400, "That code has expired. Please request a new one.");
 
   await consumeOtp("reset", decryptDeterministic(user.email), otp);
 
   const passwordHash = await argon2.hash(newPassword);
   await prisma.user.update({
-    where: { id: userId },
+    where: { id: user.id },
     // Receiving the code at this address also proves the user owns it.
     data: { passwordHash, emailVerified: true },
   });

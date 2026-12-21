@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { io, Socket } from "socket.io-client";
 import { toast } from "sonner";
-import { useChatStore } from "./useChatStore";
+import { useChatStore, type Message } from "./useChatStore";
 import { useCallStore } from "./useCallStore";
 import { useAuthStore } from "./useAuthStore";
 import { refreshChat } from "@lib/chatLoader";
@@ -175,7 +175,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
   },
 }));
 
-function notify(message: any, isIncoming: boolean) {
+function notify(message: Message, isIncoming: boolean) {
   if (typeof window === "undefined" || message.type === "SYSTEM") return;
 
   if (!isIncoming) {

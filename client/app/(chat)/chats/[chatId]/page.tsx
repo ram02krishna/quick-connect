@@ -4,7 +4,7 @@ import * as React from "react";
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { useChatStore } from "@hooks/useChatStore";
+import { useChatStore, type Message } from "@hooks/useChatStore";
 import { useSocketStore } from "@hooks/useSocketStore";
 import { useAuthStore } from "@hooks/useAuthStore";
 import { ChatHeader } from "@components/chat/ChatHeader";
@@ -15,7 +15,7 @@ import { ProfilePanel } from "@components/profile/ProfilePanel";
 import api, { apiErrorMessage } from "@lib/api";
 import { loadLatestMessages, PAGE_SIZE, refreshChat } from "@lib/chatLoader";
 
-const NO_MESSAGES: any[] = [];
+const NO_MESSAGES: Message[] = [];
 
 export default function ChatDetailPage({ params }: { params: Promise<{ chatId: string }> }) {
   const { chatId } = use(params);
@@ -32,7 +32,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
   const [showInfo, setShowInfo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [forwarding, setForwarding] = useState<any | null>(null);
+  const [forwarding, setForwarding] = useState<Message | null>(null);
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -70,9 +70,9 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
         if (cancelled) return;
         loadedChatIdRef.current = chatId;
         await loadLatestMessages(chatId);
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (cancelled) return;
-        const status = err.response?.status;
+        const status = (err as { response?: { status?: number } }).response?.status;
         if (status === 403 || status === 404) {
           toast.error("That conversation isn't available.");
           router.replace("/chats");
@@ -138,7 +138,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
         id: tempId,
         chatId,
         senderId: user?.id ?? "",
-        type: type as any,
+        type: type as Message["type"],
         content,
         createdAt: new Date().toISOString(),
         sender: { id: user?.id ?? "", name: user?.name ?? "Me", username: user?.username ?? "", avatarUrl: user?.avatarUrl ?? null },
@@ -152,9 +152,16 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
     [chatId, user]
   );
 
-  const retryMessage = useCallback(async (msg: any) => {
+  const retryMessage = useCallback(async (msg: Message) => {
     useChatStore.getState().retryOptimisticMessage(chatId, msg.id);
-    await post(msg.id, msg.content, msg.type, (msg.attachments ?? []).map(({ fileName, fileType, fileSize, fileUrl, mimeType }: any) => ({ fileName, fileType, fileSize, fileUrl, mimeType })));
+    await post(
+      msg.id,
+      msg.content ?? "",
+      msg.type,
+      (msg.attachments ?? []).map(({ fileName, fileType, fileSize, fileUrl, mimeType }) =>
+        ({ fileName, fileType, fileSize, fileUrl, mimeType })
+      )
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
 

@@ -19,7 +19,7 @@ const sendMessageSchema = z.object({
       z.object({
         fileName: z.string().min(1).max(255),
         fileType: z.string().max(20),
-        fileSize: z.number().int().nonnegative(),
+        fileSize: z.number().int().nonnegative().max(100 * 1024 * 1024),
         fileUrl: cloudinaryUrl,
         mimeType: z.string().max(127),
       })

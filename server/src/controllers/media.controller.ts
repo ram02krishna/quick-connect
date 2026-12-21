@@ -77,6 +77,20 @@ export async function downloadFile(req: Request, res: Response) {
   // The server fetches this URL, so it must never be an arbitrary address (SSRF).
   if (!isOwnCloudinaryUrl(url)) throw new ApiError(400, "Only files stored by this app can be downloaded");
 
+  const [ownAvatar, attachment] = await Promise.all([
+    prisma.user.findFirst({
+      where: { id: req.user!.id, avatarUrl: url },
+      select: { id: true },
+    }),
+    prisma.attachment.findFirst({
+      where: { fileUrl: url, message: { chat: { members: { some: { userId: req.user!.id } } } } },
+      select: { id: true },
+    }),
+  ]);
+  if (!ownAvatar && !attachment) {
+    throw new ApiError(403, "You do not have access to this file");
+  }
+
   const upstream = await fetch(toSignedFetchUrl(url), { redirect: "error" }).catch((err) => {
     console.error("Download proxy fetch failed:", err);
     throw new ApiError(502, "Could not reach file storage");
@@ -105,5 +119,5 @@ export async function downloadFile(req: Request, res: Response) {
   const length = upstream.headers.get("content-length");
   if (length) res.setHeader("Content-Length", length);
 
-  await pipeline(Readable.fromWeb(upstream.body as any), res);
+  await pipeline(Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]), res);
 }

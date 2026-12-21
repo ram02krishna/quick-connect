@@ -59,11 +59,16 @@ const forgotPasswordSchema = z
     }
   );
 
-const resetPasswordSchema = z.object({
-  userId: z.string().uuid("Invalid user ID"),
-  otp: z.string().regex(/^\d{6}$/, "Code must be 6 digits"),
-  newPassword: z.string().min(8, "Password must be at least 8 characters").max(100),
-});
+const resetPasswordSchema = z
+  .object({
+    userId: z.string().uuid("Invalid user ID").optional(),
+    identifier: z.string().trim().min(1).max(254).optional(),
+    otp: z.string().regex(/^\d{6}$/, "Code must be 6 digits"),
+    newPassword: z.string().min(8, "Password must be at least 8 characters").max(100),
+  })
+  .refine((data) => Boolean(data.userId || data.identifier), {
+    message: "A user ID or username/email is required",
+  });
 
 const changePasswordSchema = z.object({
   // Optional only for accounts that signed up with Google and have no password yet; the

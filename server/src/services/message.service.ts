@@ -57,6 +57,20 @@ export async function sendMessage(
   if (text.length > MAX_MESSAGE_LENGTH) {
     throw new ApiError(400, `Messages can be at most ${MAX_MESSAGE_LENGTH} characters`);
   }
+  if (attachments) {
+    const maxBytesByType: Record<Exclude<MessageType, "TEXT" | "SYSTEM">, number> = {
+      IMAGE: 10 * 1024 * 1024,
+      VIDEO: 100 * 1024 * 1024,
+      AUDIO: 50 * 1024 * 1024,
+      FILE: 50 * 1024 * 1024,
+    };
+    if (type !== "TEXT" && type !== "SYSTEM") {
+      const maxBytes = maxBytesByType[type];
+      if (attachments.some((attachment) => attachment.fileSize > maxBytes)) {
+        throw new ApiError(400, "One or more attachments exceed the allowed size");
+      }
+    }
+  }
 
   // The message and the chat's "last message" pointer change together or not at all,
   // so the chat list can never point at a message that failed to save.

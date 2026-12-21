@@ -15,7 +15,6 @@ export default function ForgotPasswordPage() {
 
   const [step, setStep] = useState<"request" | "reset">("request");
   const [identifier, setIdentifier] = useState("");
-  const [userId, setUserId] = useState("");
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -33,8 +32,7 @@ export default function ForgotPasswordPage() {
     setNotice("");
     setLoading(true);
     try {
-      const res = await api.post("/auth/forgot-password", { identifier: identifier.trim() });
-      setUserId(res.data.data.userId);
+      await api.post("/auth/forgot-password", { identifier: identifier.trim() });
       setStep("reset");
       setNotice("If that account exists, we've emailed a 6-digit code to its address.");
     } catch (err) {
@@ -50,7 +48,7 @@ export default function ForgotPasswordPage() {
     setNotice("");
     setLoading(true);
     try {
-      await api.post("/auth/reset-password", { userId, otp, newPassword });
+      await api.post("/auth/reset-password", { identifier: identifier.trim(), otp, newPassword });
       setDone(true);
       redirectTimer.current = setTimeout(() => router.push("/login"), 1800);
     } catch (err) {

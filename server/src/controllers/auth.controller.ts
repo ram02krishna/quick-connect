@@ -69,13 +69,15 @@ export async function resendVerification(req: Request, res: Response) {
 
 export async function forgotPassword(req: Request, res: Response) {
   const identifier = req.body.identifier || req.body.username || req.body.email;
-  const data = await authService.forgotPassword(identifier);
-  return sendSuccess(res, "If an account matches, a reset code is on its way.", data);
+  await authService.forgotPassword(identifier);
+  // Never include an account ID or other account-specific state. The response
+  // must be identical whether the supplied username/email exists or not.
+  return sendSuccess(res, "If an account matches, a reset code is on its way.", {});
 }
 
 export async function resetPassword(req: Request, res: Response) {
-  const { userId, otp, newPassword } = req.body;
-  await authService.resetPassword(userId, otp, newPassword);
+  const { userId, identifier, otp, newPassword } = req.body;
+  await authService.resetPassword(identifier || userId, otp, newPassword);
   return sendSuccess(res, "Password reset successfully");
 }
 
