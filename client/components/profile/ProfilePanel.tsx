@@ -9,7 +9,7 @@ import { Avatar } from "@components/ui/Avatar";
 import { Button, IconButton } from "@components/ui/Button";
 import { ConfirmDialog } from "@components/ui/Dialog";
 import { MediaLightbox } from "@components/chat/MediaLightbox";
-import { useChatStore } from "@hooks/useChatStore";
+import { useChatStore, type Message, type User } from "@hooks/useChatStore";
 import { useAuthStore } from "@hooks/useAuthStore";
 import api, { apiErrorMessage } from "@lib/api";
 import { downloadFile } from "@lib/download";
@@ -17,7 +17,7 @@ import { getChatDisplay } from "@lib/chatHelpers";
 import { formatBytes } from "@lib/format";
 import { cn } from "@lib/utils";
 
-const NO_MESSAGES: any[] = [];
+const NO_MESSAGES: Message[] = [];
 
 type Tab = "members" | "media" | "files";
 type Confirm = null | { kind: "leave" | "delete" } | { kind: "remove"; userId: string; name: string };
@@ -38,7 +38,7 @@ export function ProfilePanel({ onClose, chatId }: { onClose: () => void; chatId:
   const [savingTitle, setSavingTitle] = useState(false);
   const [adding, setAdding] = useState(false);
   const [memberQuery, setMemberQuery] = useState("");
-  const [memberResults, setMemberResults] = useState<any[]>([]);
+  const [memberResults, setMemberResults] = useState<User[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [confirming, setConfirming] = useState(false);
@@ -53,9 +53,9 @@ export function ProfilePanel({ onClose, chatId }: { onClose: () => void; chatId:
     setConfirm(null);
   }, [chatId, isGroup]);
 
-  const attachments = useMemo(() => messages.flatMap((m: any) => (m.deletedForEveryoneAt ? [] : m.attachments ?? [])), [messages]);
-  const media = attachments.filter((a: any) => ["IMAGE", "VIDEO"].includes(a.fileType) || /^(image|video)\//.test(a.mimeType ?? ""));
-  const files = attachments.filter((a: any) => !media.includes(a) && a.fileType !== "AUDIO" && !(a.mimeType ?? "").startsWith("audio/"));
+  const attachments = useMemo(() => messages.flatMap((m) => (m.deletedForEveryoneAt ? [] : m.attachments ?? [])), [messages]);
+  const media = attachments.filter((a) => ["IMAGE", "VIDEO"].includes(a.fileType) || /^(image|video)\//.test(a.mimeType ?? ""));
+  const files = attachments.filter((a) => !media.includes(a) && a.fileType !== "AUDIO" && !(a.mimeType ?? "").startsWith("audio/"));
 
   const memberIds = chat?.members.map((m) => m.userId).join(",") ?? "";
   useEffect(() => {
@@ -66,7 +66,7 @@ export function ProfilePanel({ onClose, chatId }: { onClose: () => void; chatId:
       try {
         const res = await api.get("/users/search", { params: { q } });
         const existing = new Set(memberIds.split(","));
-        if (!stale) setMemberResults((res.data.data.users as any[]).filter((u) => !existing.has(u.id)));
+        if (!stale) setMemberResults((res.data.data.users as User[]).filter((u) => !existing.has(u.id)));
       } catch {
         if (!stale) setMemberResults([]);
       }
@@ -95,7 +95,7 @@ export function ProfilePanel({ onClose, chatId }: { onClose: () => void; chatId:
     }
   };
 
-  const addMember = async (user: any) => {
+  const addMember = async (user: User) => {
     setBusyId(user.id);
     try {
       await api.post(`/chats/${chat.id}/members`, { userId: user.id });
@@ -262,7 +262,7 @@ export function ProfilePanel({ onClose, chatId }: { onClose: () => void; chatId:
               <p className="py-10 text-center text-sm text-muted">No photos or videos shared yet.</p>
             ) : (
               <div className="grid grid-cols-3 gap-1.5">
-                {media.map((a: any, i: number) => {
+                {media.map((a, i) => {
                   const video = a.fileType === "VIDEO" || (a.mimeType ?? "").startsWith("video/");
                   return (
                     <button
@@ -292,7 +292,7 @@ export function ProfilePanel({ onClose, chatId }: { onClose: () => void; chatId:
               <p className="py-10 text-center text-sm text-muted">No files shared yet.</p>
             ) : (
               <ul className="space-y-1.5">
-                {files.map((a: any, i: number) => (
+                {files.map((a, i) => (
                   <li key={a.id ?? i}>
                     <button type="button" onClick={() => void downloadFile(a.fileUrl, a.fileName)} className="flex w-full items-center gap-3 rounded-md border border-line p-2.5 text-left hover:bg-sunken">
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded bg-ink text-paper"><FileText size={16} /></span>

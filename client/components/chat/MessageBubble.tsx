@@ -10,21 +10,21 @@ import { ConfirmDialog } from "@components/ui/Dialog";
 import { CustomAudioPlayer } from "./CustomAudioPlayer";
 import { MediaLightbox } from "./MediaLightbox";
 import { useAuthStore } from "@hooks/useAuthStore";
-import { useChatStore } from "@hooks/useChatStore";
+import { useChatStore, type Attachment, type Message } from "@hooks/useChatStore";
 import api, { apiErrorMessage } from "@lib/api";
 import { downloadFile } from "@lib/download";
 import { formatBytes, formatClock } from "@lib/format";
 import { cn } from "@lib/utils";
 
 export interface MessageBubbleProps {
-  message: any;
+  message: Message;
   /** Message continues a run from the same sender: tighter spacing, and no repeated avatar/name. */
   grouped?: boolean;
   isGroupChat?: boolean;
   searchQuery?: string;
   isActiveSearchMatch?: boolean;
-  onRetry?: (message: any) => void;
-  onForward?: (message: any) => void;
+  onRetry?: (message: Message) => void;
+  onForward?: (message: Message) => void;
 }
 
 function escapeRegExp(value: string) {
@@ -48,13 +48,13 @@ function Highlighted({ text, query, active }: { text: string; query?: string; ac
   );
 }
 
-function Ticks({ message, myId, others }: { message: any; myId?: string; others: number }) {
+function Ticks({ message, myId, others }: { message: Message; myId?: string; others: number }) {
   if (message.isSending) return <Clock size={13} aria-label="Sending" />;
   if (message.hasFailed) return <AlertCircle size={13} className="text-danger" aria-label="Failed to send" />;
 
-  const receipts = (message.receipts ?? []).filter((r: any) => r.userId !== myId);
-  const read = receipts.filter((r: any) => r.readAt).length >= others;
-  const delivered = receipts.filter((r: any) => r.deliveredAt || r.readAt).length >= others;
+  const receipts = (message.receipts ?? []).filter((r) => r.userId !== myId);
+  const read = receipts.filter((r) => r.readAt).length >= others;
+  const delivered = receipts.filter((r) => r.deliveredAt || r.readAt).length >= others;
 
   if (read) return <CheckCheck size={15} className="text-accent" aria-label="Read" />;
   if (delivered) return <CheckCheck size={15} aria-label="Delivered" />;
@@ -75,7 +75,7 @@ export const MessageBubble = memo(function MessageBubble({
   const isSelf = message.senderId === myId;
   const isTemp = String(message.id).startsWith("temp-");
   const deleted = Boolean(message.deletedForEveryoneAt);
-  const attachments: any[] = message.attachments ?? [];
+  const attachments: Attachment[] = message.attachments ?? [];
 
   // ── system announcements ───────────────────────────────────────────────────
   if (message.type === "SYSTEM") {

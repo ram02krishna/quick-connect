@@ -6,24 +6,24 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { ArrowDown, Loader2 } from "lucide-react";
 import { MessageBubble } from "./MessageBubble";
 import { useAuthStore } from "@hooks/useAuthStore";
-import { useChatStore } from "@hooks/useChatStore";
+import { useChatStore, type Message } from "@hooks/useChatStore";
 import { formatDayHeader } from "@lib/format";
 
 interface MessageListProps {
   chatId: string;
-  messages: any[];
+  messages: Message[];
   searchQuery?: string;
   searchTargetId?: string;
   onLoadMore?: () => void;
   loadingMore?: boolean;
   isLoading?: boolean;
-  onRetry?: (message: any) => void;
-  onForward?: (message: any) => void;
+  onRetry?: (message: Message) => void;
+  onForward?: (message: Message) => void;
 }
 
 type Item =
   | { kind: "day"; id: string; label: string }
-  | { kind: "message"; id: string; message: any; grouped: boolean };
+  | { kind: "message"; id: string; message: Message; grouped: boolean };
 
 const START_INDEX = 1_000_000;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
@@ -60,7 +60,7 @@ export const MessageList = memo(function MessageList({
   const items = useMemo<Item[]>(() => {
     const list: Item[] = [];
     let day = "";
-    let prev: any = null;
+    let prev: Message | null = null;
 
     for (const message of messages) {
       const d = new Date(message.createdAt).toDateString();
