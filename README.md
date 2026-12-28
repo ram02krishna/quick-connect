@@ -6,7 +6,7 @@
 
 ## Overview
 
-**QuickConnect** is a real-time communication web app for instant messaging and voice/video calling. Built using Next.js 15 (App Router), React 19, Tailwind CSS v4, Express 5, Prisma ORM with PostgreSQL, Upstash Redis, and Socket.io, QuickConnect provides real-time delivery over WebSockets, WebRTC mesh calls, rich media sharing, and email-verified accounts. Message text and email addresses are encrypted at rest (AES-256-CBC, key derived from `JWT_SECRET`); this is not end-to-end encryption.
+**QuickConnect** is a real-time communication web app for instant messaging and voice/video calling. Built using Next.js 15 (App Router), React 19, Tailwind CSS v4, Express 5, Prisma ORM with PostgreSQL, Upstash Redis, and Socket.io, QuickConnect provides real-time delivery over WebSockets, WebRTC mesh calls, rich media sharing, and email-verified accounts. Message text and email addresses are encrypted at rest (AES-256-CBC, key derived from `ENCRYPTION_KEY` or `JWT_SECRET`); this is not end-to-end encryption.
 
 ---
 
@@ -104,14 +104,16 @@ quick-connect/
 │   │   └── page.tsx            # Landing page
 │   ├── components/             # Reusable UI components
 │   │   ├── auth/               # Auth cards and Google sign-in button
-│   │   ├── chat/               # Message bubbles, input, header, call overlay, lightbox
+│   │   ├── chat/               # Message bubbles, input, header, call overlay, forward modal, lightbox
 │   │   ├── profile/            # User profile management panel
 │   │   ├── sidebar/            # Conversation list, search, group creation modal
 │   │   ├── ui/                 # Core button, input, dialog, and avatar primitives
 │   │   ├── FooterWordmark.tsx  # Outlined footer display wordmark
 │   │   └── Logo.tsx            # Brand logo mark and wordmark
 │   ├── hooks/                  # Zustand stores (useAuthStore, useChatStore, useCallStore, useSocketStore, useUIStore)
-│   ├── lib/                    # Axios API client and utility helpers
+│   ├── lib/                    # Axios API client, WebRTC helpers, session cleanup, and utilities
+│   ├── eslint.config.mjs       # ESLint flat config (Next.js + TypeScript)
+│   ├── middleware.ts           # Route protection and auth redirects
 │   └── package.json            # Client package dependencies
 │
 ├── server/                     # Express.js Backend Application
@@ -119,11 +121,11 @@ quick-connect/
 │   │   └── schema.prisma       # Prisma data model definition
 │   ├── src/
 │   │   ├── config/             # Config loaders (env, prisma, redis, mail, cloudinary)
-│   │   ├── controllers/        # Request handlers (auth, chat, message, user, media)
+│   │   ├── controllers/        # Request handlers (auth, call, chat, message, user, media)
 │   │   ├── middleware/         # Express middlewares (auth, rate limits, validation, error handler)
 │   │   ├── routes/             # Express API routes
-│   │   ├── services/           # Business logic (auth, chat, message, crypto, google, media, membership)
-│   │   ├── sockets/            # Socket.io handlers (chat events, presence, WebRTC calls)
+│   │   ├── services/           # Business logic (auth, chat, message, crypto, google, media, membership, turn)
+│   │   ├── sockets/            # Socket.io handlers (chat events, presence, WebRTC calls, io singleton)
 │   │   ├── utils/              # Utility functions and validators
 │   │   ├── app.ts              # Express application setup
 │   │   └── server.ts           # HTTP server and Socket.io bootstrap
@@ -300,6 +302,17 @@ Google sign-in is optional: if you skip this, the Google buttons simply don't ap
 | `CLOUDINARY_CLOUD_NAME` | Yes | Cloudinary Cloud Name | `your_cloud_name` |
 | `CLOUDINARY_API_KEY` | Yes | Cloudinary API Key | `1234567890` |
 | `CLOUDINARY_API_SECRET` | Yes | Cloudinary API Secret | `your_cloudinary_api_secret` |
+| `STUN_URLS` | No | Comma-separated STUN server URLs (defaults to Google & Cloudflare STUN) | `stun:stun.l.google.com:19302` |
+| `TURN_URLS` | No | Comma-separated `turn:` / `turns:` relay URLs (e.g. coturn) | `turns:turn.example.com:5349` |
+| `TURN_SECRET` | No | coturn `use-auth-secret` HMAC-SHA1 secret (recommended for production) | `your_coturn_shared_secret` |
+| `TURN_USERNAME` | No | Fallback static TURN username (server-side only) | `turn_user` |
+| `TURN_CREDENTIAL` | No | Fallback static TURN password (server-side only) | `turn_pass` |
+| `TURN_TTL_SECONDS` | No | TTL for ephemeral TURN credentials in seconds (default: 3600) | `3600` |
+| `TURN_ICE_TRANSPORT_POLICY` | No | WebRTC ICE policy: `all` or `relay` (default: `all`) | `all` |
+| `CLOUDFLARE_TURN_KEY_ID` | No | Cloudflare Realtime / Calls TURN key ID | `your_cf_key_id` |
+| `CLOUDFLARE_TURN_API_TOKEN` | No | Cloudflare Realtime / Calls TURN API token | `your_cf_api_token` |
+| `METERED_TURN_DOMAIN` | No | Metered.ca TURN API domain | `yourapp.metered.live` |
+| `METERED_TURN_API_KEY` | No | Metered.ca TURN API key | `your_metered_api_key` |
 | `RATE_LIMIT_WINDOW_MS` | No | Rate limit window in ms (default: 900000) | `900000` |
 | `RATE_LIMIT_MAX_REQUESTS` | No | Max requests per window | `1000` |
 
@@ -351,7 +364,10 @@ Google sign-in is optional: if you skip this, the Google buttons simply don't ap
 #### Media (`/api/media`)
 - `GET /api/media/signature` - Generate signed Cloudinary upload credentials
 - `PATCH /api/media/avatar` - Update user avatar URL after upload
-- `GET /api/media/download?url={url}&name={name}` - Securely proxy and download attachments
+- `GET /api/media/download?url={url}&name={name}` - Securely proxy and download attachments (also accepts `?token=` for direct browser downloads)
+
+#### Calls (`/api/calls`)
+- `GET /api/calls/ice-servers` - Return WebRTC STUN/TURN configuration with short-lived credentials when a TURN provider is configured
 
 ---
 
@@ -433,6 +449,7 @@ npm run typecheck
 - **Rate Limiting**: API routes are protected by `express-rate-limit` to prevent denial-of-service (DoS) attacks.
 - **Secure Headers**: Hardened using `helmet` middleware.
 - **Input Validation**: All incoming requests and environment variables are strictly verified at runtime using `zod`.
+- **Scoped Query-String Tokens**: Query-string JWT authentication (`?token=`) is restricted solely to `GET /api/media/download` for browser-initiated downloads and previews; all other routes require the `Authorization` header or HTTP-only cookie.
 - **Signed Cloudinary Uploads**: Media uploads bypass the backend compute pipeline by uploading directly from the client to Cloudinary using secure, time-limited backend signatures.
 
 ---
