@@ -275,7 +275,6 @@ export function ProfilePanel({ onClose, chatId }: { onClose: () => void; chatId:
                       {video ? (
                         <video src={a.fileUrl} preload="metadata" muted playsInline className="pointer-events-none h-full w-full object-cover" />
                       ) : (
-                        // eslint-disable-next-line @next/next/no-img-element
                         <img src={a.fileUrl} alt="" loading="lazy" className="h-full w-full object-cover" />
                       )}
                       {video && (

@@ -47,7 +47,6 @@ export function MediaLightbox({ isOpen, onClose, mediaUrl, mediaType, fileName =
 
           <div className="flex min-h-0 flex-1 items-center justify-center p-4 pt-0">
             {mediaType === "IMAGE" && (
-              // eslint-disable-next-line @next/next/no-img-element
               <img src={mediaUrl} alt={fileName} onClick={(e) => e.stopPropagation()} className="max-h-full max-w-full rounded object-contain" />
             )}
             {mediaType === "VIDEO" && (

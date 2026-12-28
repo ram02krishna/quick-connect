@@ -205,7 +205,6 @@ export const MessageBubble = memo(function MessageBubble({
                       className="relative block overflow-hidden rounded-md bg-sunken"
                       aria-label={`Open image ${name}`}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={att.fileUrl} alt={name} loading="lazy" className="max-h-72 min-h-24 min-w-32 max-w-full object-contain" />
                     </button>
                   );
