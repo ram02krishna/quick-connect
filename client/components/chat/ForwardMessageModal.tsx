@@ -8,12 +8,12 @@ import { Avatar } from "@components/ui/Avatar";
 import { Button } from "@components/ui/Button";
 import { Modal } from "@components/ui/Dialog";
 import { useAuthStore } from "@hooks/useAuthStore";
-import { useChatStore } from "@hooks/useChatStore";
+import { useChatStore, type Attachment, type Message } from "@hooks/useChatStore";
 import api, { apiErrorMessage } from "@lib/api";
 import { getChatDisplay } from "@lib/chatHelpers";
 
 interface ForwardMessageModalProps {
-  message: any;
+  message: Message;
   onClose: () => void;
 }
 
@@ -37,7 +37,7 @@ export function ForwardMessageModal({ message, onClose }: ForwardMessageModalPro
 
   const forward = async () => {
     setSending(true);
-    const attachments = (message.attachments ?? []).map((a: any) => ({
+    const attachments = (message.attachments ?? []).map((a: Attachment) => ({
       fileName: a.fileName, fileType: a.fileType, fileSize: a.fileSize, fileUrl: a.fileUrl, mimeType: a.mimeType,
     }));
 

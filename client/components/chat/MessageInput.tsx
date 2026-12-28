@@ -227,8 +227,9 @@ export function MessageInput({ chatId, onSendMessage }: MessageInputProps) {
       recorder.start();
       setRecording(true);
       timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
-    } catch (err: any) {
-      toast.error(err?.name === "NotAllowedError" ? "Microphone access was blocked. Allow it in your browser settings." : "Couldn't access the microphone.");
+    } catch (err: unknown) {
+      const name = typeof err === "object" && err !== null && "name" in err ? (err as { name?: string }).name : undefined;
+      toast.error(name === "NotAllowedError" ? "Microphone access was blocked. Allow it in your browser settings." : "Couldn't access the microphone.");
     }
   };
 

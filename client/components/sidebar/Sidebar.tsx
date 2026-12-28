@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Check, CheckCheck, LogOut, MessageSquarePlus, Search, UserPlus, Users, X } from "lucide-react";
 import { useAuthStore } from "@hooks/useAuthStore";
-import { useChatStore, type Chat } from "@hooks/useChatStore";
+import { useChatStore, type Chat, type User } from "@hooks/useChatStore";
 import { useUIStore } from "@hooks/useUIStore";
 import { Avatar } from "@components/ui/Avatar";
 import { IconButton } from "@components/ui/Button";
@@ -117,7 +117,7 @@ export function Sidebar() {
   const searchFocusTick = useUIStore((s) => s.searchFocusTick);
 
   const [query, setQuery] = useState("");
-  const [people, setPeople] = useState<any[]>([]);
+  const [people, setPeople] = useState<User[]>([]);
   const [searching, setSearching] = useState(false);
   const [tab, setTab] = useState<Tab>("all");
   const [confirmLogout, setConfirmLogout] = useState(false);

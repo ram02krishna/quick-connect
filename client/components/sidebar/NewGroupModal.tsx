@@ -6,13 +6,14 @@ import { Camera, Check, Loader2, Search, X } from "lucide-react";
 import { Avatar } from "@components/ui/Avatar";
 import { Button } from "@components/ui/Button";
 import { Modal } from "@components/ui/Dialog";
+import type { Chat, User } from "@hooks/useChatStore";
 import api, { apiErrorMessage } from "@lib/api";
 import { compressImage, uploadToCloudinary } from "@lib/media";
 import { toast } from "sonner";
 
 interface NewGroupModalProps {
   onClose: () => void;
-  onGroupCreated: (chat: any) => void;
+  onGroupCreated: (chat: Chat) => void;
 }
 
 export function NewGroupModal({ onClose, onGroupCreated }: NewGroupModalProps) {
@@ -20,8 +21,8 @@ export function NewGroupModal({ onClose, onGroupCreated }: NewGroupModalProps) {
   const [image, setImage] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<any[]>([]);
-  const [selected, setSelected] = useState<any[]>([]);
+  const [results, setResults] = useState<User[]>([]);
+  const [selected, setSelected] = useState<User[]>([]);
   const [searching, setSearching] = useState(false);
   const [creating, setCreating] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -52,7 +53,7 @@ export function NewGroupModal({ onClose, onGroupCreated }: NewGroupModalProps) {
     return () => { stale = true; clearTimeout(timer); };
   }, [query]);
 
-  const toggle = (user: any) =>
+  const toggle = (user: User) =>
     setSelected((list) => (list.some((u) => u.id === user.id) ? list.filter((u) => u.id !== user.id) : [...list, user]));
 
   const pickImage = (e: React.ChangeEvent<HTMLInputElement>) => {

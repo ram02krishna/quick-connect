@@ -193,7 +193,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
     if (!q) return [];
     return messages.filter((m) => {
       if (m.type === "SYSTEM" || m.deletedForEveryoneAt) return false;
-      const names = (m.attachments ?? []).map((a: any) => a.fileName ?? "").join(" ");
+      const names = (m.attachments ?? []).map((a) => a.fileName ?? "").join(" ");
       return `${m.content ?? ""} ${names}`.toLocaleLowerCase().includes(q);
     });
   }, [messages, searchQuery]);
