@@ -10,7 +10,10 @@ function deriveKey(secret: string): Buffer {
   return crypto.scryptSync(secret, SALT, 32);
 }
 
-const PRIMARY_SECRET = env.ENCRYPTION_KEY || env.JWT_SECRET || "default_secure_key_fallback_32_bytes_long";
+const PRIMARY_SECRET = env.ENCRYPTION_KEY || env.JWT_SECRET;
+if (!PRIMARY_SECRET) {
+  throw new Error("ENCRYPTION_KEY or JWT_SECRET must be set for database encryption");
+}
 const KEY = deriveKey(PRIMARY_SECRET);
 
 // Fallback keys allow reading older rows when JWT_SECRET / ENCRYPTION_KEY rotates or differs between envs.
