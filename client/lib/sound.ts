@@ -5,7 +5,8 @@ let ctx: AudioContext | null = null;
 export function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
   try {
-    const Ctor = window.AudioContext || (window as any).webkitAudioContext;
+    const AudioCtxWindow = window as Window & { webkitAudioContext?: typeof AudioContext };
+    const Ctor = window.AudioContext || AudioCtxWindow.webkitAudioContext;
     if (!Ctor) return null;
     ctx ??= new Ctor();
     if (ctx.state === "suspended") void ctx.resume();

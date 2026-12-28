@@ -40,9 +40,10 @@ function LoginForm() {
       setAuth(user, token); // the chat layout opens the socket once it sees the token
 
       router.push(safeRedirect);
-    } catch (err: any) {
-      const data = err.response?.data?.data;
-      if (err.response?.status === 403 && data?.requiresVerification) {
+    } catch (err: unknown) {
+      const apiErr = err as { response?: { status?: number; data?: { data?: { requiresVerification?: boolean; userId?: string; email?: string } } } };
+      const data = apiErr.response?.data?.data;
+      if (apiErr.response?.status === 403 && data?.requiresVerification) {
         // Correct password but the email was never confirmed — continue to verification.
         router.push(`/verify-email?userId=${data.userId}&email=${encodeURIComponent(data.email ?? "")}`);
         return;

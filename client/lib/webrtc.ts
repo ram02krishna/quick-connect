@@ -139,23 +139,32 @@ export async function inspectConnectionPath(
 ): Promise<"direct" | "relay" | null> {
   try {
     const stats = await pc.getStats();
-    let selectedPair: any = null;
+    type CandidatePairStats = {
+      type: string;
+      state?: string;
+      nominated?: boolean;
+      localCandidateId?: string;
+      remoteCandidateId?: string;
+    };
+    const reports = Array.from(stats.values());
+    let selectedPair: CandidatePairStats | null = null;
 
-    stats.forEach((report) => {
+    for (const report of reports) {
       if (report.type === "transport" && report.selectedCandidatePairId) {
-        selectedPair = stats.get(report.selectedCandidatePairId);
+        selectedPair = (stats.get(report.selectedCandidatePairId) as CandidatePairStats | undefined) ?? null;
       }
-    });
-
-    if (!selectedPair) {
-      stats.forEach((report) => {
-        if (report.type === "candidate-pair" && report.state === "succeeded" && report.nominated) {
-          selectedPair = report;
-        }
-      });
     }
 
-    if (!selectedPair) return null;
+    if (!selectedPair) {
+      for (const report of reports) {
+        const pair = report as CandidatePairStats;
+        if (pair.type === "candidate-pair" && pair.state === "succeeded" && pair.nominated) {
+          selectedPair = pair;
+        }
+      }
+    }
+
+    if (!selectedPair?.localCandidateId || !selectedPair?.remoteCandidateId) return null;
 
     const local = stats.get(selectedPair.localCandidateId) as { candidateType?: string } | undefined;
     const remote = stats.get(selectedPair.remoteCandidateId) as { candidateType?: string } | undefined;
@@ -192,8 +201,13 @@ export async function getCallMediaStream(
 
   const md = navigator.mediaDevices;
 
-  const friendlyAudioError = (err: any) => {
-    const name = err?.name;
+  const getErrorName = (err: unknown): string | undefined =>
+    typeof err === "object" && err !== null && "name" in err && typeof (err as { name?: unknown }).name === "string"
+      ? (err as { name: string }).name
+      : undefined;
+
+  const friendlyAudioError = (err: unknown) => {
+    const name = getErrorName(err);
     if (name === "NotFoundError" || name === "DevicesNotFoundError") {
       return new Error("No microphone found. Connect one and try again.");
     }
@@ -222,8 +236,8 @@ export async function getCallMediaStream(
   try {
     const stream = await md.getUserMedia({ audio, video });
     return { stream, actualType: "video", hasVideoTrack: stream.getVideoTracks().length > 0 };
-  } catch (err: any) {
-    const name = err?.name;
+  } catch (err: unknown) {
+    const name = getErrorName(err);
     if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
       // If the user blocked only the camera (or blocked both), check if audio works.
       throw new Error("Camera or microphone permission denied. Allow access in your browser settings.");
