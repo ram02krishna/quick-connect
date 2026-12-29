@@ -63,6 +63,9 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
   // ── load chat details + latest messages (again after a reconnect) ───────────
   useEffect(() => {
     let cancelled = false;
+    if ((useChatStore.getState().messages[chatId]?.length ?? 0) === 0) {
+      setLoading(true);
+    }
 
     (async () => {
       try {
@@ -165,8 +168,12 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
 
+  const loadingMoreRef = useRef(false);
+  const activeChatRef = useRef(chatId);
+  activeChatRef.current = chatId;
+
   const loadOlder = useCallback(async () => {
-    if (loadingMore) return;
+    if (loadingMoreRef.current) return;
     const state = useChatStore.getState();
     if (state.hasMoreMessages[chatId] === false) return;
 
@@ -174,6 +181,7 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
     const oldest = thread.find((m) => !m.id.startsWith("temp-"));
     if (!oldest) return;
 
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
       const res = await api.get(`/messages/${chatId}`, { params: { cursor: oldest.id, limit: PAGE_SIZE } });
@@ -181,11 +189,14 @@ export default function ChatDetailPage({ params }: { params: Promise<{ chatId: s
       useChatStore.getState().setHasMoreMessages(chatId, older.length >= PAGE_SIZE);
       useChatStore.getState().prependMessages(chatId, older);
     } catch (err) {
-      toast.error(apiErrorMessage(err, "Couldn't load earlier messages."));
+      if (activeChatRef.current === chatId) {
+        toast.error(apiErrorMessage(err, "Couldn't load earlier messages."));
+      }
     } finally {
-      setLoadingMore(false);
+      loadingMoreRef.current = false;
+      if (activeChatRef.current === chatId) setLoadingMore(false);
     }
-  }, [chatId, loadingMore]);
+  }, [chatId]);
 
   // ── in-chat search ──────────────────────────────────────────────────────────
   const matches = useMemo(() => {

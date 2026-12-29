@@ -31,6 +31,58 @@ function withDecryptedPreview<T extends { lastMessage?: { content: string | null
   return chat;
 }
 
+type LastMessagePreview = {
+  id: string;
+  content: string | null;
+  type: string;
+  createdAt: Date;
+  deletedForEveryoneAt: Date | null;
+  sender: { id: string; name: string };
+  receipts: { userId: string; deliveredAt: Date | null; readAt: Date | null }[];
+};
+
+const lastMessageSelect = {
+  id: true,
+  content: true,
+  type: true,
+  createdAt: true,
+  deletedForEveryoneAt: true,
+  sender: { select: { id: true, name: true } },
+  receipts: { select: { userId: true, deliveredAt: true, readAt: true } },
+} as const;
+
+/**
+ * Replaces `chat.lastMessage` when the caller has deleted it "for me", so their
+ * chat list never leaks a message they chose to hide.
+ */
+async function resolveVisibleLastMessages<T extends { id: string; lastMessage: LastMessagePreview | null }>(
+  userId: string,
+  chats: T[]
+): Promise<T[]> {
+  const candidateIds = chats.map((c) => c.lastMessage?.id).filter((id): id is string => Boolean(id));
+  if (candidateIds.length === 0) return chats;
+
+  const hiddenRows = await prisma.messageDeletion.findMany({
+    where: { userId, messageId: { in: candidateIds } },
+    select: { messageId: true },
+  });
+  if (hiddenRows.length === 0) return chats;
+
+  const hiddenIds = new Set(hiddenRows.map((row) => row.messageId));
+  await Promise.all(
+    chats.map(async (chat) => {
+      if (!chat.lastMessage || !hiddenIds.has(chat.lastMessage.id)) return;
+      const fallback = await prisma.message.findFirst({
+        where: { chatId: chat.id, deletions: { none: { userId } } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: lastMessageSelect,
+      });
+      chat.lastMessage = fallback;
+    })
+  );
+  return chats;
+}
+
 /** Incoming messages the user hasn't opened yet, per chat. */
 async function getUnreadCounts(userId: string, chatIds?: string[]): Promise<Map<string, number>> {
   const grouped = await prisma.message.groupBy({
@@ -84,7 +136,10 @@ export async function getOrCreateDirectChat(userId: string, targetUserId: string
 
   if (isNew) await forgetContacts([userId, targetUserId]);
 
-  const unread = await getUnreadCounts(userId, [chat.id]);
+  const [unread] = await Promise.all([
+    getUnreadCounts(userId, [chat.id]),
+    resolveVisibleLastMessages(userId, [chat]),
+  ]);
   return { chat: { ...withDecryptedPreview(chat), unreadCount: unread.get(chat.id) ?? 0 }, isNew };
 }
 
@@ -133,7 +188,10 @@ export async function getUserChats(userId: string) {
     getUnreadCounts(userId),
   ]);
 
-  return memberships.map(({ chat }) => ({
+  const chats = memberships.map(({ chat }) => chat);
+  await resolveVisibleLastMessages(userId, chats);
+
+  return chats.map((chat) => ({
     ...withDecryptedPreview(chat),
     unreadCount: unread.get(chat.id) ?? 0,
   }));
@@ -147,7 +205,10 @@ export async function getChatById(chatId: string, userId: string) {
     throw new ApiError(403, "You are not a member of this chat");
   }
 
-  const unread = await getUnreadCounts(userId, [chatId]);
+  const [unread] = await Promise.all([
+    getUnreadCounts(userId, [chatId]),
+    resolveVisibleLastMessages(userId, [chat]),
+  ]);
   return { ...withDecryptedPreview(chat), unreadCount: unread.get(chatId) ?? 0 };
 }
 
@@ -162,25 +223,44 @@ async function loadGroupForManagement(chatId: string, requesterId: string) {
 }
 
 export async function addMember(chatId: string, requesterId: string, newUserId: string) {
-  const chat = await loadGroupForManagement(chatId, requesterId);
-
-  if (chat.createdBy !== requesterId) throw new ApiError(403, "Only the group owner can add members");
-  if (chat.members.some((member) => member.userId === newUserId)) {
-    throw new ApiError(400, "That user is already in this chat");
-  }
-  if (chat.members.length >= MAX_GROUP_MEMBERS) {
-    throw new ApiError(400, `Groups can have at most ${MAX_GROUP_MEMBERS} members`);
-  }
-
   const newUser = await prisma.user.findUnique({ where: { id: newUserId }, select: { id: true } });
   if (!newUser) throw new ApiError(404, "That user doesn't exist");
 
-  const member = await prisma.chatMember.create({
-    data: { chatId, userId: newUserId },
-    include: { user: { select: memberUserSelect } },
-  });
+  let member;
+  let existingMemberIds: string[];
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${chatId}))`;
+      const chat = await tx.chat.findUnique({ where: { id: chatId }, include: { members: true } });
+      if (!chat) throw new ApiError(404, "Chat not found");
+      if (chat.type !== "GROUP") throw new ApiError(400, "This only works in group chats");
+      if (!chat.members.some((m) => m.userId === requesterId)) {
+        throw new ApiError(403, "You are not in this chat");
+      }
+      if (chat.createdBy !== requesterId) throw new ApiError(403, "Only the group owner can add members");
+      if (chat.members.some((m) => m.userId === newUserId)) {
+        throw new ApiError(400, "That user is already in this chat");
+      }
+      if (chat.members.length >= MAX_GROUP_MEMBERS) {
+        throw new ApiError(400, `Groups can have at most ${MAX_GROUP_MEMBERS} members`);
+      }
 
-  await forgetMembership(chatId, [newUserId, ...chat.members.map((m) => m.userId)]);
+      const created = await tx.chatMember.create({
+        data: { chatId, userId: newUserId },
+        include: { user: { select: memberUserSelect } },
+      });
+      return { created, existingMemberIds: chat.members.map((m) => m.userId) };
+    });
+    member = result.created;
+    existingMemberIds = result.existingMemberIds;
+  } catch (err) {
+    if ((err as { code?: string })?.code === "P2002") {
+      throw new ApiError(400, "That user is already in this chat");
+    }
+    throw err;
+  }
+
+  await forgetMembership(chatId, [newUserId, ...existingMemberIds]);
   return member;
 }
 
@@ -190,36 +270,42 @@ export async function addMember(chatId: string, requesterId: string, newUserId: 
  * member, and an emptied group is deleted.
  */
 export async function removeMember(chatId: string, requesterId: string, targetUserId: string) {
-  const chat = await loadGroupForManagement(chatId, requesterId);
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${chatId}))`;
+    const chat = await tx.chat.findUnique({ where: { id: chatId }, include: { members: true } });
+    if (!chat) throw new ApiError(404, "Chat not found");
+    if (chat.type !== "GROUP") throw new ApiError(400, "This only works in group chats");
+    if (!chat.members.some((member) => member.userId === requesterId)) {
+      throw new ApiError(403, "You are not in this chat");
+    }
 
-  const target = chat.members.find((member) => member.userId === targetUserId);
-  if (!target) throw new ApiError(404, "That user is not in this chat");
+    const target = chat.members.find((member) => member.userId === targetUserId);
+    if (!target) throw new ApiError(404, "That user is not in this chat");
 
-  if (requesterId !== targetUserId && chat.createdBy !== requesterId) {
-    throw new ApiError(403, "Only the group owner can remove other members");
-  }
+    if (requesterId !== targetUserId && chat.createdBy !== requesterId) {
+      throw new ApiError(403, "Only the group owner can remove other members");
+    }
 
-  const remaining = chat.members
-    .filter((member) => member.userId !== targetUserId)
-    .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime());
+    const remaining = chat.members
+      .filter((member) => member.userId !== targetUserId)
+      .sort((a, b) => a.joinedAt.getTime() - b.joinedAt.getTime());
 
-  if (remaining.length === 0) {
-    await prisma.chat.delete({ where: { id: chatId } });
-    await forgetMembership(chatId, [targetUserId]);
-    return { chatDeleted: true, newOwnerId: null as string | null, remainingMemberIds: [] as string[] };
-  }
+    if (remaining.length === 0) {
+      await tx.chat.delete({ where: { id: chatId } });
+      return { chatDeleted: true, newOwnerId: null as string | null, remainingMemberIds: [] as string[] };
+    }
 
-  let newOwnerId: string | null = null;
-  await prisma.$transaction(async (tx) => {
     await tx.chatMember.deleteMany({ where: { chatId, userId: targetUserId } });
+    let newOwnerId: string | null = null;
     if (chat.createdBy === targetUserId) {
       newOwnerId = remaining[0].userId;
       await tx.chat.update({ where: { id: chatId }, data: { createdBy: newOwnerId } });
     }
+    return { chatDeleted: false, newOwnerId, remainingMemberIds: remaining.map((m) => m.userId) };
   });
 
-  await forgetMembership(chatId, [targetUserId, ...remaining.map((m) => m.userId)]);
-  return { chatDeleted: false, newOwnerId, remainingMemberIds: remaining.map((m) => m.userId) };
+  await forgetMembership(chatId, [targetUserId, ...result.remainingMemberIds]);
+  return result;
 }
 
 export async function updateGroupChat(

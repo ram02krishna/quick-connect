@@ -511,6 +511,10 @@ export const useCallStore = create<CallStoreState>((set, get) => {
       }
     } finally {
       directMakingOffer = false;
+      if (directPendingIceRestart && get().callState !== "idle" && !get().isGroupCall) {
+        directPendingIceRestart = false;
+        void triggerDirectIceRestart("pending-restart");
+      }
     }
   };
 
@@ -556,6 +560,10 @@ export const useCallStore = create<CallStoreState>((set, get) => {
       console.warn(`Group ICE restart failed for ${userId}:`, err);
     } finally {
       groupMakingOffer[userId] = false;
+      if (groupPendingRestart[userId] && get().isGroupCall && get().peerConnections[userId]) {
+        groupPendingRestart[userId] = false;
+        void triggerGroupIceRestart(userId, "pending-restart");
+      }
     }
   };
 
@@ -1035,6 +1043,10 @@ export const useCallStore = create<CallStoreState>((set, get) => {
         if (mine !== session) return;
         await pc.setLocalDescription(offer);
         directMakingOffer = false;
+        if (directPendingIceRestart && get().callState !== "idle" && !get().isGroupCall) {
+          directPendingIceRestart = false;
+          void triggerDirectIceRestart("pending-restart");
+        }
         if (mine !== session) return;
 
         const sent = emit("call:initiate", {
@@ -1210,8 +1222,8 @@ export const useCallStore = create<CallStoreState>((set, get) => {
     },
 
     handleAnswer: (fromUserId, sdp, callId) => {
-      const { peerConnection, partner, activeCallId } = get();
-      if (!peerConnection || partner?.id !== fromUserId) return;
+      const { peerConnection, partner, activeCallId, callState } = get();
+      if (!peerConnection || partner?.id !== fromUserId || callState !== "outgoing") return;
       if (callId && activeCallId && callId !== activeCallId) return;
 
       const mine = session;
@@ -1427,6 +1439,10 @@ export const useCallStore = create<CallStoreState>((set, get) => {
         console.error("Couldn't offer to new participant:", err);
       } finally {
         groupMakingOffer[userId] = false;
+        if (groupPendingRestart[userId] && get().isGroupCall && get().peerConnections[userId]) {
+          groupPendingRestart[userId] = false;
+          void triggerGroupIceRestart(userId, "pending-restart");
+        }
       }
     },
 
@@ -1514,8 +1530,11 @@ export const useCallStore = create<CallStoreState>((set, get) => {
       let pc = get().peerConnections[fromUserId];
       if (!pc || pc.signalingState === "closed") {
         const iceConfig = await fetchIceConfig();
-        if (mine !== session) return;
-        pc = createGroupPeer(fromUserId, iceConfig.rtcConfig, mine);
+        if (mine !== session || !get().isGroupCall) return;
+        pc = get().peerConnections[fromUserId];
+        if (!pc || pc.signalingState === "closed") {
+          pc = createGroupPeer(fromUserId, iceConfig.rtcConfig, mine);
+        }
       }
 
       const polite = isPolitePeer(fromUserId);
@@ -1641,17 +1660,18 @@ export const useCallStore = create<CallStoreState>((set, get) => {
     },
 
     toggleScreenShare: async () => {
-      const { localStream, isScreenSharing, peerConnection, peerConnections, isCameraOff, callType } = get();
-      if (!localStream || callType !== "video") return;
-
-      const allPeers = () => [
-        ...(peerConnection ? [peerConnection] : []),
-        ...Object.values(peerConnections),
-      ];
+      const { localStream: initialStream, isScreenSharing, isCameraOff, callType } = get();
+      if (!initialStream || callType !== "video") return;
+      const mine = session;
 
       const swapVideoTrack = async (next: MediaStreamTrack) => {
+        const current = get();
+        const currentPeers = [
+          ...(current.peerConnection ? [current.peerConnection] : []),
+          ...Object.values(current.peerConnections),
+        ];
         await Promise.all(
-          allPeers().map(async (pc) => {
+          currentPeers.map(async (pc) => {
             const sender = getVideoSender(pc);
             if (sender) {
               try {
@@ -1662,31 +1682,51 @@ export const useCallStore = create<CallStoreState>((set, get) => {
             }
           })
         );
-        const audioTracks = localStream.getAudioTracks();
-        const oldVideo = localStream.getVideoTracks();
+        if (mine !== session) {
+          next.stop();
+          return false;
+        }
+        const liveStream = get().localStream;
+        if (!liveStream) {
+          next.stop();
+          return false;
+        }
+        const audioTracks = liveStream.getAudioTracks();
+        const oldVideo = liveStream.getVideoTracks();
         oldVideo.forEach((t) => t.stop());
         // Build a fresh MediaStream reference so video tiles rebind cleanly across browsers.
         const updated = new MediaStream([...audioTracks, next]);
         set({ localStream: updated, hasLocalVideo: true });
+        return true;
       };
 
       try {
         if (!isScreenSharing) {
           const display = await navigator.mediaDevices.getDisplayMedia({ video: true });
           const track = display.getVideoTracks()[0];
+          if (mine !== session || !track) {
+            display.getTracks().forEach((t) => t.stop());
+            return;
+          }
           track.onended = () => {
-            if (get().isScreenSharing) void get().toggleScreenShare();
+            if (mine === session && get().isScreenSharing) void get().toggleScreenShare();
           };
-          await swapVideoTrack(track);
-          set({ isScreenSharing: true, isCameraOff: false });
+          if (await swapVideoTrack(track)) {
+            set({ isScreenSharing: true, isCameraOff: false });
+          }
         } else {
           const camera = await navigator.mediaDevices.getUserMedia({
             video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
           });
           const track = camera.getVideoTracks()[0];
+          if (mine !== session || !track) {
+            camera.getTracks().forEach((t) => t.stop());
+            return;
+          }
           track.enabled = !isCameraOff;
-          await swapVideoTrack(track);
-          set({ isScreenSharing: false });
+          if (await swapVideoTrack(track)) {
+            set({ isScreenSharing: false });
+          }
         }
       } catch (err: any) {
         if (err?.name !== "NotAllowedError") {

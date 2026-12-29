@@ -58,17 +58,17 @@ export async function sendMessage(
     throw new ApiError(400, `Messages can be at most ${MAX_MESSAGE_LENGTH} characters`);
   }
   if (attachments) {
-    const maxBytesByType: Record<Exclude<MessageType, "TEXT" | "SYSTEM">, number> = {
-      IMAGE: 10 * 1024 * 1024,
-      VIDEO: 100 * 1024 * 1024,
-      AUDIO: 50 * 1024 * 1024,
-      FILE: 50 * 1024 * 1024,
-    };
-    if (type !== "TEXT" && type !== "SYSTEM") {
-      const maxBytes = maxBytesByType[type];
-      if (attachments.some((attachment) => attachment.fileSize > maxBytes)) {
-        throw new ApiError(400, "One or more attachments exceed the allowed size");
+    const maxBytesForAttachment = (attachment: AttachmentInput) => {
+      if (attachment.fileType === "IMAGE" || attachment.mimeType.startsWith("image/")) {
+        return 10 * 1024 * 1024;
       }
+      if (attachment.fileType === "VIDEO" || attachment.mimeType.startsWith("video/")) {
+        return 100 * 1024 * 1024;
+      }
+      return 50 * 1024 * 1024;
+    };
+    if (attachments.some((attachment) => attachment.fileSize > maxBytesForAttachment(attachment))) {
+      throw new ApiError(400, "One or more attachments exceed the allowed size");
     }
   }
 
@@ -119,13 +119,21 @@ export async function getChatMessages(chatId: string, userId: string, cursor?: s
 
   const take = Math.min(Math.max(Math.trunc(limit) || 30, 1), MAX_PAGE_SIZE);
 
-  const messages = await prisma.message.findMany({
-    where: { chatId, deletions: { none: { userId } } },
-    take,
-    ...(cursor && { skip: 1, cursor: { id: cursor } }),
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    include: messageInclude,
-  });
+  let messages;
+  try {
+    messages = await prisma.message.findMany({
+      where: { chatId, deletions: { none: { userId } } },
+      take,
+      ...(cursor && { skip: 1, cursor: { id: cursor } }),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      include: messageInclude,
+    });
+  } catch (err) {
+    if ((err as { code?: string })?.code === "P2025") {
+      return [];
+    }
+    throw err;
+  }
 
   return messages.map(decryptMessageObj).reverse();
 }
@@ -195,22 +203,33 @@ export async function recordReceipts(
   if (messages.length === 0) return [];
 
   const now = new Date();
-  await prisma.$transaction(
-    messages.map(({ id }) =>
-      prisma.messageReceipt.upsert({
+  const senderByMessage = new Map(messages.map(({ id, senderId }) => [id, senderId]));
+
+  const existing = await prisma.messageReceipt.findMany({
+    where: { messageId: { in: messages.map((m) => m.id) }, userId },
+    select: { messageId: true, deliveredAt: true, readAt: true },
+  });
+  const existingMap = new Map(existing.map((r) => [r.messageId, r]));
+
+  const persisted = await prisma.$transaction(
+    messages.map(({ id }) => {
+      const prev = existingMap.get(id);
+      const shouldSetRead = kind === "read" && !prev?.readAt;
+      return prisma.messageReceipt.upsert({
         where: { messageId_userId: { messageId: id, userId } },
-        update: kind === "read" ? { readAt: now } : {},
+        update: shouldSetRead ? { readAt: now } : {},
         create:
           kind === "read"
             ? { messageId: id, userId, deliveredAt: now, readAt: now }
             : { messageId: id, userId, deliveredAt: now },
-      })
-    )
+        select: { messageId: true, userId: true, deliveredAt: true, readAt: true },
+      });
+    })
   );
 
-  return messages.map(({ id, senderId }) => ({
-    messageId: id,
-    senderId,
-    receipt: { userId, deliveredAt: now, readAt: kind === "read" ? now : null },
+  return persisted.map((receipt) => ({
+    messageId: receipt.messageId,
+    senderId: senderByMessage.get(receipt.messageId)!,
+    receipt: { userId: receipt.userId, deliveredAt: receipt.deliveredAt, readAt: receipt.readAt },
   }));
 }

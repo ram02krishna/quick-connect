@@ -192,7 +192,12 @@ export function MessageInput({ chatId, onSendMessage }: MessageInputProps) {
       return;
     }
     try {
+      const startedChatId = chatId;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (activeChatIdRef.current !== startedChatId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const mimeType = RECORDER_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
 
@@ -240,14 +245,20 @@ export function MessageInput({ chatId, onSendMessage }: MessageInputProps) {
   };
 
   // Leaving the chat mid-recording must not leave the microphone on.
+  const activeChatIdRef = useRef(chatId);
   useEffect(() => {
+    activeChatIdRef.current = chatId;
     return () => {
-      stopTyping();
+      activeChatIdRef.current = "";
+      clearTimeout(typingTimer.current);
+      if (isTyping.current) {
+        isTyping.current = false;
+        useSocketStore.getState().socket?.emit("typing:stop", { chatId });
+      }
       discardRef.current = true;
       if (recorderRef.current?.state === "recording") recorderRef.current.stop();
       else releaseRecorder();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
 
   const hasText = text.trim().length > 0;

@@ -110,12 +110,22 @@ export const MessageList = memo(function MessageList({
     }
   }
 
-  // Jump to the active search match.
+  // Jump to the active search match only when the target itself changes.
+  const lastScrolledTarget = useRef<string | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
   useEffect(() => {
-    if (!searchTargetId) return;
-    const index = items.findIndex((i) => i.id === searchTargetId);
-    if (index >= 0) virtuoso.current?.scrollToIndex({ index, align: "center", behavior: "smooth" });
-  }, [items, searchTargetId]);
+    if (!searchTargetId) {
+      lastScrolledTarget.current = null;
+      return;
+    }
+    if (lastScrolledTarget.current === searchTargetId) return;
+    const index = itemsRef.current.findIndex((i) => i.id === searchTargetId);
+    if (index >= 0) {
+      lastScrolledTarget.current = searchTargetId;
+      virtuoso.current?.scrollToIndex({ index, align: "center", behavior: "smooth" });
+    }
+  }, [searchTargetId]);
 
   // Sending a message should always bring it into view, even if you'd scrolled up.
   const lastId = messages[messages.length - 1]?.id;

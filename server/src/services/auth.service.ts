@@ -416,8 +416,10 @@ export async function forgotPassword(identifier: string) {
   try {
     await issueOtp("reset", decryptDeterministic(user.email));
   } catch (error) {
-    if (error instanceof ApiError && error.statusCode === 429) throw error;
-    console.error("Password reset email failed:", error);
+    // Swallow cooldown (429) and mail errors alike so this endpoint never leaks account existence.
+    if (!(error instanceof ApiError && error.statusCode === 429)) {
+      console.error("Password reset email failed:", error);
+    }
   }
 
   return { userId: user.id };

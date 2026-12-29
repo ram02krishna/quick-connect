@@ -42,9 +42,10 @@ export default function ChatLayout({ children }: { children: React.ReactNode }) 
     return persist.onFinishHydration(() => setHydrated(true));
   }, []);
 
-  // Not signed in → go to login, remembering where the user was headed.
+  // Not signed in → clear any stale auth cookie so middleware doesn't bounce us back, then go to login.
   useEffect(() => {
     if (hydrated && !token) {
+      useAuthStore.getState().logout();
       const returnTo = pathname && pathname !== "/" ? `?redirect=${encodeURIComponent(pathname)}` : "";
       window.location.replace(`/login${returnTo}`);
     }

@@ -38,13 +38,17 @@ export function CustomAudioPlayer({ src, onDownload }: CustomAudioPlayerProps) {
     audio.src = src;
     audioRef.current = audio;
 
+    let fixDuration: (() => void) | null = null;
     const onMeta = () => {
       if (disposed) return;
       // Browser-recorded WebM voice notes report an infinite duration until the end is
       // reached. Seeking far past the end forces the real length to be calculated.
       if (audio.duration === Infinity) {
-        const fixDuration = () => {
-          audio.removeEventListener("timeupdate", fixDuration);
+        fixDuration = () => {
+          if (fixDuration) {
+            audio.removeEventListener("timeupdate", fixDuration);
+            fixDuration = null;
+          }
           if (disposed) return;
           audio.currentTime = 0;
           setDuration(audio.duration);
@@ -73,6 +77,10 @@ export function CustomAudioPlayer({ src, onDownload }: CustomAudioPlayerProps) {
 
     return () => {
       disposed = true;
+      if (fixDuration) {
+        audio.removeEventListener("timeupdate", fixDuration);
+        fixDuration = null;
+      }
       audio.removeEventListener("loadedmetadata", onMeta);
       audio.removeEventListener("canplay", onCanPlay);
       audio.removeEventListener("timeupdate", onTime);

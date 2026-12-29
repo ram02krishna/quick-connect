@@ -181,6 +181,7 @@ export const useChatStore = create<ChatState>()(
                           type: previous.type,
                           content: previous.content,
                           createdAt: previous.createdAt,
+                          deletedForEveryoneAt: previous.deletedForEveryoneAt,
                           sender: { id: previous.senderId, name: previous.sender?.name ?? "" },
                           receipts: previous.receipts,
                         }

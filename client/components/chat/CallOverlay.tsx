@@ -199,6 +199,7 @@ export function CallOverlay() {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={() => (drag.current = null)}
+        onPointerCancel={() => (drag.current = null)}
         style={pos ? { left: pos.x, top: pos.y } : undefined}
         className={cn(
           "fixed z-50 w-56 touch-none cursor-grab select-none overflow-hidden rounded-lg border border-white/15 bg-[#121a20] text-white active:cursor-grabbing",

@@ -134,8 +134,13 @@ function notifyReconnectedIfActive(io: Server, userId: string, socketId: string)
 
   const direct = directCallsByUser.get(userId);
   if (direct) {
-    if (direct.callerId === userId) direct.callerSocketId = socketId;
-    else direct.calleeSocketId = socketId;
+    const prevSocketId = direct.callerId === userId ? direct.callerSocketId : direct.calleeSocketId;
+    const prevAlive = Boolean(prevSocketId && io.sockets.sockets.has(prevSocketId));
+    // Only take over the active call socket if the previous one is gone or a grace timer fired.
+    if (wasGracePending || !prevAlive) {
+      if (direct.callerId === userId) direct.callerSocketId = socketId;
+      else direct.calleeSocketId = socketId;
+    }
 
     if (wasGracePending) {
       const otherId = peerOf(direct, userId);
@@ -159,6 +164,40 @@ function notifyReconnectedIfActive(io: Server, userId: string, socketId: string)
         }
       }
     }
+  }
+}
+
+/** Evicts a removed member from an active group call so they can no longer signal in it. */
+export async function removeUserFromGroupCall(io: Server, chatId: string, targetUserId: string) {
+  const call = groupCalls.get(chatId);
+  if (!call || !call.participants.delete(targetUserId)) return;
+
+  io.to(userRoom(targetUserId)).emit("call:group-ended", { chatId });
+
+  const members = await getChatMemberIds(chatId);
+  for (const memberId of members) {
+    if (memberId !== targetUserId) {
+      io.to(userRoom(memberId)).emit("call:participant-left", { chatId, userId: targetUserId });
+    }
+  }
+
+  if (call.participants.size === 0 && groupCalls.get(chatId) === call) {
+    groupCalls.delete(chatId);
+    for (const memberId of members) {
+      io.to(userRoom(memberId)).emit("call:group-ended", { chatId });
+    }
+  }
+}
+
+/** Force-ends an active group call and notifies the given members (used on delete / owner end). */
+export function endGroupCall(io: Server, chatId: string, memberIds: string[]) {
+  const call = groupCalls.get(chatId);
+  if (!call) return;
+
+  const recipients = new Set([...memberIds, ...call.participants]);
+  groupCalls.delete(chatId);
+  for (const memberId of recipients) {
+    io.to(userRoom(memberId)).emit("call:group-ended", { chatId });
   }
 }
 
@@ -189,7 +228,7 @@ export function setupCallSockets(io: Server, socket: Socket) {
     }
 
     // Last person out ends the call for anyone still being rung.
-    if (call.participants.size === 0) {
+    if (call.participants.size === 0 && groupCalls.get(chatId) === call) {
       groupCalls.delete(chatId);
       for (const memberId of members) {
         io.to(userRoom(memberId)).emit("call:group-ended", { chatId });
@@ -371,12 +410,13 @@ export function setupCallSockets(io: Server, socket: Socket) {
       return;
     }
 
-    const inGroup = [...groupCalls.values()].some(
+    const sharedGroup = [...groupCalls.values()].find(
       (call) => call.participants.has(userId) && call.participants.has(targetUserId)
     );
-    if (!inGroup) return;
+    if (!sharedGroup) return;
 
     io.to(userRoom(targetUserId)).emit("call:ice-candidate", {
+      chatId: sharedGroup.chatId,
       fromUserId: userId,
       candidate,
     });
@@ -399,12 +439,13 @@ export function setupCallSockets(io: Server, socket: Socket) {
         return;
       }
 
-      const sharedGroup = [...groupCalls.values()].some(
+      const sharedGroup = [...groupCalls.values()].find(
         (call) => call.participants.has(userId) && call.participants.has(targetUserId)
       );
       if (!sharedGroup) return;
 
       io.to(userRoom(targetUserId)).emit(event, {
+        chatId: sharedGroup.chatId,
         fromUserId: userId,
         sdp,
         ...(event === "call:offer" && isCallType(callType) ? { callType } : {}),
@@ -475,6 +516,10 @@ export function setupCallSockets(io: Server, socket: Socket) {
         return;
       }
       if (call.participants.has(userId)) return;
+      if (directCallsByUser.has(userId) || isInAnyGroupCall(userId)) {
+        socket.emit("call:group-busy", { chatId, reason: "caller-busy" });
+        return;
+      }
 
       const existingParticipants = [...call.participants];
       call.participants.add(userId);
@@ -515,7 +560,8 @@ export function setupCallSockets(io: Server, socket: Socket) {
       if (!isId(chatId)) return;
       const call = groupCalls.get(chatId);
       if (!call || call.initiatorId !== userId) return;
-      await leaveGroupCall(chatId);
+      const members = await getChatMemberIds(chatId);
+      endGroupCall(io, chatId, members);
     } catch (err) {
       console.error("Error in call:end-group:", err);
     }

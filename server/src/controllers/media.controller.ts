@@ -112,8 +112,15 @@ export async function downloadFile(req: Request, res: Response) {
   );
   if (inline) {
     // Let the web client frame it (e.g. PDF preview) while forbidding scripts in the document.
+    // Built-in browser PDF viewers fail to render when the CSP `sandbox` directive is present.
+    const isPdf = /^application\/pdf\b/i.test(contentType);
     res.removeHeader("X-Frame-Options");
-    res.setHeader("Content-Security-Policy", `default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self' ${clientOrigins.join(" ")}`);
+    res.setHeader(
+      "Content-Security-Policy",
+      isPdf
+        ? `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self' ${clientOrigins.join(" ")}`
+        : `default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self' ${clientOrigins.join(" ")}`
+    );
   }
 
   const length = upstream.headers.get("content-length");

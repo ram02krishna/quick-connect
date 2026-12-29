@@ -5,16 +5,22 @@ import { sendSuccess } from "../utils/ApiResponse.js";
 import { getIO } from "../sockets/io.js";
 import { SOCKET_EVENTS } from "../sockets/events.js";
 import { getOnlineStatuses } from "../sockets/presence.js";
+import { endGroupCall, removeUserFromGroupCall } from "../sockets/call.socket.js";
 import { prisma } from "../config/prisma.js";
 
 /** Posts a server-generated announcement ("Ana added Ben") into a chat and pushes it live. */
-async function announce(chatId: string, actorId: string, text: string) {
-  const { message, memberIds } = await sendMessage(chatId, actorId, text, "SYSTEM");
-  const io = getIO();
-  for (const memberId of memberIds) {
-    io.to(`user:${memberId}`).emit(SOCKET_EVENTS.MESSAGE_NEW, message);
+async function announce(chatId: string, actorId: string, text: string): Promise<string[]> {
+  try {
+    const { message, memberIds } = await sendMessage(chatId, actorId, text, "SYSTEM");
+    const io = getIO();
+    for (const memberId of memberIds) {
+      io.to(`user:${memberId}`).emit(SOCKET_EVENTS.MESSAGE_NEW, message);
+    }
+    return memberIds;
+  } catch (err) {
+    console.error(`Failed to announce system message in chat ${chatId}:`, err);
+    return [];
   }
-  return memberIds;
 }
 
 function notifyChatUpdated(chatId: string, memberIds: string[]) {
@@ -84,7 +90,7 @@ export async function addMember(req: Request, res: Response) {
 
   const [adder, added] = await Promise.all([nameOf(req.user!.id, "Someone"), nameOf(userId, "a new member")]);
   const memberIds = await announce(chatId, req.user!.id, `${adder} added ${added}`);
-  notifyChatUpdated(chatId, memberIds);
+  notifyChatUpdated(chatId, memberIds.length > 0 ? memberIds : [userId, req.user!.id]);
 
   sendSuccess(res, "Member added", { member }, 201);
 }
@@ -105,8 +111,11 @@ async function removeFromGroup(req: Request, res: Response, targetUserId: string
   // The removed person's open tabs must stop receiving this chat's typing/receipt/call events.
   io.in(`user:${targetUserId}`).socketsLeave(`chat:${chatId}`);
   io.to(`user:${targetUserId}`).emit(SOCKET_EVENTS.CHAT_DELETED, { chatId });
+  await removeUserFromGroupCall(io, chatId, targetUserId);
 
-  if (!result.chatDeleted) {
+  if (result.chatDeleted) {
+    endGroupCall(io, chatId, [targetUserId]);
+  } else {
     await announce(
       chatId,
       requesterId,
@@ -131,6 +140,7 @@ export async function deleteChat(req: Request, res: Response) {
   const chat = await chatService.deleteChat(chatId, req.user!.id);
 
   const io = getIO();
+  endGroupCall(io, chatId, chat.members.map((member) => member.userId));
   for (const member of chat.members) {
     io.in(`user:${member.userId}`).socketsLeave(`chat:${chatId}`);
     io.to(`user:${member.userId}`).emit(SOCKET_EVENTS.CHAT_DELETED, { chatId });

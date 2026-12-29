@@ -31,11 +31,14 @@ export async function handleUserConnect(userId: string, socketId: string, io: Se
   try {
     const contacts = await getContactIds(userId);
 
-    // Only announce "online" for the first live connection (extra tabs stay quiet).
-    if ((await liveSocketCount(io, userId)) === 1) {
-      await redis.sadd(ONLINE_SET, userId);
-      for (const contactId of contacts) {
-        io.to(`user:${contactId}`).emit(SOCKET_EVENTS.PRESENCE_CHANGE, { userId, status: "online" });
+    // Re-check live socket count right before writing presence so a concurrent disconnect
+    // or second tab connecting during getContactIds() can't drift Redis state.
+    if ((await liveSocketCount(io, userId)) >= 1) {
+      const added = await redis.sadd(ONLINE_SET, userId);
+      if (added === 1) {
+        for (const contactId of contacts) {
+          io.to(`user:${contactId}`).emit(SOCKET_EVENTS.PRESENCE_CHANGE, { userId, status: "online" });
+        }
       }
     }
 
@@ -59,10 +62,20 @@ export async function handleUserDisconnect(userId: string, io: Server) {
   try {
     if ((await liveSocketCount(io, userId)) > 0) return; // still connected in another tab/device
 
+    const contacts = await getContactIds(userId);
+    // Re-check after awaiting DB in case the user reconnected while fetching contacts.
+    if ((await liveSocketCount(io, userId)) > 0) return;
+
     const lastSeen = new Date().toISOString();
     await Promise.all([redis.srem(ONLINE_SET, userId), redis.set(lastSeenKey(userId), lastSeen)]);
 
-    for (const contactId of await getContactIds(userId)) {
+    // Final check in case a reconnect raced right against redis.srem/set.
+    if ((await liveSocketCount(io, userId)) > 0) {
+      await redis.sadd(ONLINE_SET, userId);
+      return;
+    }
+
+    for (const contactId of contacts) {
       io.to(`user:${contactId}`).emit(SOCKET_EVENTS.PRESENCE_CHANGE, {
         userId,
         status: "offline",

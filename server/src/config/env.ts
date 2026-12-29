@@ -18,21 +18,45 @@ const envSchema = z.object({
   CLIENT_URL: z
     .string()
     .min(1)
+    .refine((value) => {
+      const entries = value
+        .split(",")
+        .map((origin) => origin.trim().replace(/\/+$/, ""))
+        .filter(Boolean);
+      if (entries.length === 0) return false;
+      return entries.every((entry) => {
+        try {
+          new URL(entry);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    }, "CLIENT_URL must contain valid URL(s)")
     .transform((value) =>
       value
         .split(",")[0]
         .trim()
         .replace(/\/+$/, "")
-    )
+    ),
+  CLIENT_ORIGINS: z
+    .string()
+    .optional()
     .refine((value) => {
-      try {
-        new URL(value);
-        return true;
-      } catch {
-        return false;
-      }
-    }, "CLIENT_URL must contain valid URL(s)"),
-  CLIENT_ORIGINS: z.string().optional(),
+      if (!value) return true;
+      const entries = value
+        .split(",")
+        .map((origin) => origin.trim().replace(/\/+$/, ""))
+        .filter(Boolean);
+      return entries.every((entry) => {
+        try {
+          new URL(entry);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    }, "CLIENT_ORIGINS must contain valid URL(s)"),
 
   DATABASE_URL: z.string(),
 
