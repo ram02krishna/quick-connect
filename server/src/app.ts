@@ -83,6 +83,16 @@ app.use("/api", globalLimiter);
 
 // (credential/email-specific limiters are attached to the individual auth routes)
 
+// root route
+app.get("/", (_req: Request, res: Response) => {
+  res.status(200).json({
+    success: true,
+    service: "quick-connect-server",
+    status: "ok",
+    health: "/health",
+  });
+});
+
 // health check 
 app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({
